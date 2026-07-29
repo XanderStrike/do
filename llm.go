@@ -1,10 +1,11 @@
 package main
 
-// Minimal OpenAI-compatible chat completions client with tool calling.
-// Works with OpenAI, OpenRouter, local servers (Ollama, LM Studio), etc.
-// Configure via env: DO_BASE_URL, DO_API_KEY, DO_MODEL.
+// Minimal OpenAI-compatible chat completions client with tool calling and
+// streaming. Works with OpenAI, OpenRouter, local servers (Ollama, LM Studio),
+// etc. Configure via env: DO_BASE_URL, DO_API_KEY, DO_MODEL.
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -38,21 +40,36 @@ type Usage struct {
 }
 
 type completionRequest struct {
-	Model    string    `json:"model"`
-	Messages []Message `json:"messages"`
-	Tools    []Tool    `json:"tools,omitempty"`
+	Model         string    `json:"model"`
+	Messages      []Message `json:"messages"`
+	Tools         []Tool    `json:"tools,omitempty"`
+	Stream        bool      `json:"stream"`
+	StreamOptions struct {
+		IncludeUsage bool `json:"include_usage"`
+	} `json:"stream_options,omitempty"`
 }
 
-type completionResponse struct {
+// streamChunk is one SSE data payload from a streaming completion.
+type streamChunk struct {
 	Choices []struct {
-		Message      Message `json:"message"`
-		FinishReason string  `json:"finish_reason"`
+		Delta struct {
+			Role             string `json:"role"`
+			Content          string `json:"content"`
+			Reasoning        string `json:"reasoning"`
+			ReasoningContent string `json:"reasoning_content"`
+			ToolCalls []struct {
+				Index    int    `json:"index"`
+				ID       string `json:"id,omitempty"`
+				Type     string `json:"type,omitempty"`
+				Function struct {
+					Name      string `json:"name,omitempty"`
+					Arguments string `json:"arguments,omitempty"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *Usage `json:"usage,omitempty"`
-	Error *struct {
-		Message string `json:"message"`
-		Type    string `json:"type"`
-	} `json:"error,omitempty"`
 }
 
 type LLMClient struct {
@@ -79,13 +96,21 @@ func newLLMClient() *LLMClient {
 	}
 }
 
-// Complete sends the conversation and returns the assistant's message
-// (which may contain content and/or tool_calls) and token usage.
-func (c *LLMClient) Complete(ctx context.Context, messages []Message) (Message, *Usage, error) {
+// CompleteStream sends the conversation as a streaming request and returns
+// the fully assembled assistant message (content + tool calls) and token
+// usage. onReasoning is called with each reasoning/reasoning_content delta
+// as it arrives (may be nil). Content is accumulated silently and returned
+// at the end — only reasoning tokens are surfaced mid-stream, for the
+// thinking marquee.
+func (c *LLMClient) CompleteStream(ctx context.Context, messages []Message, onReasoning func(string)) (Message, *Usage, error) {
 	body, err := json.Marshal(completionRequest{
 		Model:    c.Model,
 		Messages: messages,
 		Tools:    tools(),
+		Stream:   true,
+		StreamOptions: struct {
+			IncludeUsage bool `json:"include_usage"`
+		}{IncludeUsage: true},
 	})
 	if err != nil {
 		return Message{}, nil, err
@@ -96,6 +121,7 @@ func (c *LLMClient) Complete(ctx context.Context, messages []Message) (Message, 
 		return Message{}, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
 	if c.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
@@ -106,23 +132,78 @@ func (c *LLMClient) Complete(ctx context.Context, messages []Message) (Message, 
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return Message{}, nil, err
-	}
 	if resp.StatusCode != 200 {
+		raw, _ := io.ReadAll(resp.Body)
 		return Message{}, nil, fmt.Errorf("LLM request failed (%d): %s", resp.StatusCode, string(raw))
 	}
 
-	var cr completionResponse
-	if err := json.Unmarshal(raw, &cr); err != nil {
-		return Message{}, nil, fmt.Errorf("failed to parse LLM response: %w\nbody: %s", err, string(raw))
+	var msg Message
+	var usage *Usage
+	toolCallsByIndex := map[int]*ToolCall{}
+	var order []int
+
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data:") {
+			continue // blank lines, keep-alive comments, event tags
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "[DONE]" {
+			break
+		}
+		var chunk streamChunk
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			continue // skip malformed chunks
+		}
+		if chunk.Usage != nil {
+			usage = chunk.Usage
+		}
+		for _, choice := range chunk.Choices {
+			d := choice.Delta
+			if onReasoning != nil {
+				if d.Reasoning != "" {
+					onReasoning(d.Reasoning)
+				}
+				if d.ReasoningContent != "" {
+					onReasoning(d.ReasoningContent)
+				}
+			}
+			if d.Role != "" {
+				msg.Role = d.Role
+			}
+			if d.Content != "" {
+				msg.Content += d.Content
+			}
+			for _, tc := range d.ToolCalls {
+				existing, ok := toolCallsByIndex[tc.Index]
+				if !ok {
+					existing = &ToolCall{Type: "function"}
+					toolCallsByIndex[tc.Index] = existing
+					order = append(order, tc.Index)
+				}
+				if tc.ID != "" {
+					existing.ID = tc.ID
+				}
+				if tc.Function.Name != "" {
+					existing.Function.Name = tc.Function.Name
+				}
+				if tc.Function.Arguments != "" {
+					existing.Function.Arguments += tc.Function.Arguments
+				}
+			}
+		}
 	}
-	if cr.Error != nil {
-		return Message{}, nil, fmt.Errorf("LLM error: %s", cr.Error.Message)
+	if err := scanner.Err(); err != nil {
+		return Message{}, nil, err
 	}
-	if len(cr.Choices) == 0 {
-		return Message{}, nil, fmt.Errorf("LLM returned no choices")
+
+	if msg.Role == "" {
+		msg.Role = "assistant"
 	}
-	return cr.Choices[0].Message, cr.Usage, nil
+	for _, idx := range order {
+		msg.ToolCalls = append(msg.ToolCalls, *toolCallsByIndex[idx])
+	}
+	return msg, usage, nil
 }

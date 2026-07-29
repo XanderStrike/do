@@ -55,6 +55,9 @@ type model struct {
 	height    int
 	err       string
 	cancel    context.CancelFunc // cancel the current agent turn (nil if idle)
+	thinking  bool   // marquee visible (model emitting reasoning tokens)
+	thinkBuf  string // accumulated reasoning text (display only, not persisted)
+	thinkOff  int    // marquee scroll offset
 }
 
 // Messages exchanged between the agent goroutine and the TUI.
@@ -65,6 +68,8 @@ type usageMsg struct{ usage *Usage }
 type errMsg struct{ err error }
 type doneMsg struct{}
 type stopMsg struct{ note string } // user pressed Esc to stop generation
+type thinkingDeltaMsg struct{ text string }
+type thinkingEndMsg struct{}
 
 func initialModel() model {
 	cwd, _ := os.Getwd()
@@ -220,6 +225,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
 		cmds = append(cmds, cmd)
+		if m.thinking {
+			m.advanceMarquee()
+		}
 
 	case assistantMsg:
 		m.appendBlock(assistantStyle.Render("● assistant") + "\n" + msg.text)
@@ -227,6 +235,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case usageMsg:
 		m.usage = msg.usage
+
+	case thinkingDeltaMsg:
+		if !m.thinking {
+			m.thinking = true
+			m.resize()
+		}
+		m.thinkBuf += msg.text
+		m.refreshViewport()
+
+	case thinkingEndMsg:
+		m.clearThinking()
 
 	case toolStartMsg:
 		m.appendBlock(toolStyle.Render("↳ " + msg.name + " ") + dimStyle.Render(truncateOneLine(msg.args)))
@@ -273,7 +292,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *model) resize() {
 	m.viewport.Width = m.width
-	m.viewport.Height = m.height - inputHeight
+	extra := 0
+	if m.thinking {
+		extra = 1
+	}
+	m.viewport.Height = m.height - inputHeight - extra
 	m.ta.SetWidth(m.width)
 	m.refreshViewport()
 }
@@ -282,12 +305,37 @@ func (m *model) appendBlock(s string) {
 	m.blocks = append(m.blocks, s)
 }
 
+// clearThinking hides the marquee and resets its buffer.
+func (m *model) clearThinking() {
+	if m.thinking {
+		m.thinking = false
+		m.thinkBuf = ""
+		m.thinkOff = 0
+		m.resize()
+	}
+}
+
+// advanceMarquee scrolls the thinking text one rune to the left, wrapping
+// around to create a continuous marquee effect.
+func (m *model) advanceMarquee() {
+	if !m.thinking || m.thinkBuf == "" {
+		return
+	}
+	padded := m.thinkBuf + "   "
+	n := utf8.RuneCountInString(padded)
+	if n <= 1 {
+		return
+	}
+	m.thinkOff = (m.thinkOff + 1) % n
+}
+
 // idle returns the model to a non-busy state, clearing the cancel func for
 // the finished turn. m.err is left untouched so View can show "last turn
 // errored" until the next turn begins.
 func (m *model) idle() {
 	m.busy = false
 	m.cancel = nil
+	m.clearThinking()
 }
 
 // flushSteering submits the first queued steering message as a new turn, if
@@ -360,7 +408,9 @@ func runAgent(send func(any), llm *LLMClient, conv *[]Message, cwd string, ctx c
 	var usage *Usage
 	defer func() { saveSession(cwd, conv, usage) }()
 	for i := 0; i < maxTurns; i++ {
-		resp, u, err := llm.Complete(ctx, *conv)
+		resp, u, err := llm.CompleteStream(ctx, *conv, func(reasoning string) {
+			send(thinkingDeltaMsg{text: reasoning})
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				noteInterruption(conv)
@@ -370,6 +420,7 @@ func runAgent(send func(any), llm *LLMClient, conv *[]Message, cwd string, ctx c
 			send(errMsg{err})
 			return
 		}
+		send(thinkingEndMsg{})
 		usage = u
 		if usage != nil {
 			send(usageMsg{usage: usage})
@@ -448,6 +499,10 @@ func (m model) View() string {
 	b.WriteString("\n")
 	b.WriteString(m.viewport.View())
 	b.WriteString("\n")
+	if m.thinking {
+		b.WriteString(m.renderMarquee())
+		b.WriteString("\n")
+	}
 	b.WriteString(lipgloss.NewStyle().
 		BorderTop(true).
 		BorderStyle(lipgloss.NormalBorder()).
@@ -455,6 +510,43 @@ func (m model) View() string {
 		Width(m.width).
 		Render(m.ta.View()))
 	return b.String()
+}
+
+// renderMarquee renders the single-line thinking marquee: a spinner-prefixed
+// label followed by a horizontally-scrolling window of the reasoning text.
+// Short text is shown as-is; long text scrolls continuously (wrapping around)
+// to keep moving between token arrivals.
+func (m model) renderMarquee() string {
+	label := lipgloss.NewStyle().Foreground(lipgloss.Color("183")).Italic(true).Render(
+		m.spinner.View() + "thinking ")
+	labelW := lipgloss.Width(label)
+	windowW := m.width - labelW
+	if windowW < 1 {
+		windowW = 1
+	}
+
+	text := strings.ReplaceAll(m.thinkBuf, "\n", " ")
+	r := []rune(text)
+	if len(r) == 0 {
+		text = ""
+	} else if utf8.RuneCountInString(text) > windowW {
+		padded := append(r, ' ', ' ', ' ')
+		n := len(padded)
+		off := m.thinkOff % n
+		end := off + windowW
+		if end > n {
+			end = n
+		}
+		visible := padded[off:end]
+		// If the window extends past the padded length, wrap to the front.
+		if off+windowW > n {
+			visible = append(visible, padded[:(off+windowW)-n]...)
+		}
+		text = string(visible)
+	}
+
+	textStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Italic(true)
+	return label + textStyle.Render(text)
 }
 
 // windowTitle returns "do - <basename> (<git branch>)" for the terminal
@@ -615,6 +707,8 @@ func runCLI(prompt string) {
 			fmt.Fprintln(os.Stderr, errStyle.Render("error: "+v.err.Error()))
 		case doneMsg, stopMsg:
 			// turn complete
+		case thinkingDeltaMsg, thinkingEndMsg:
+			// reasoning marquee is TUI-only; ignore in CLI mode
 		}
 	}
 
