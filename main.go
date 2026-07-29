@@ -57,7 +57,6 @@ type model struct {
 	cancel    context.CancelFunc // cancel the current agent turn (nil if idle)
 	thinking  bool   // marquee visible (model emitting reasoning tokens)
 	thinkBuf  string // accumulated reasoning text (display only, not persisted)
-	thinkOff  int    // marquee scroll offset
 }
 
 // Messages exchanged between the agent goroutine and the TUI.
@@ -225,9 +224,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
 		cmds = append(cmds, cmd)
-		if m.thinking {
-			m.advanceMarquee()
-		}
 
 	case assistantMsg:
 		m.appendBlock(assistantStyle.Render("● assistant") + "\n" + msg.text)
@@ -310,23 +306,8 @@ func (m *model) clearThinking() {
 	if m.thinking {
 		m.thinking = false
 		m.thinkBuf = ""
-		m.thinkOff = 0
 		m.resize()
 	}
-}
-
-// advanceMarquee scrolls the thinking text one rune to the left, wrapping
-// around to create a continuous marquee effect.
-func (m *model) advanceMarquee() {
-	if !m.thinking || m.thinkBuf == "" {
-		return
-	}
-	padded := m.thinkBuf + "   "
-	n := utf8.RuneCountInString(padded)
-	if n <= 1 {
-		return
-	}
-	m.thinkOff = (m.thinkOff + 1) % n
 }
 
 // idle returns the model to a non-busy state, clearing the cancel func for
@@ -513,9 +494,10 @@ func (m model) View() string {
 }
 
 // renderMarquee renders the single-line thinking marquee: a spinner-prefixed
-// label followed by a horizontally-scrolling window of the reasoning text.
-// Short text is shown as-is; long text scrolls continuously (wrapping around)
-// to keep moving between token arrivals.
+// label followed by a tail window of the reasoning text. As new tokens
+// stream in and the buffer grows past the window width, the view shifts left
+// to keep the most recent text visible — like tail -f, not a fixed-speed
+// ticker.
 func (m model) renderMarquee() string {
 	label := lipgloss.NewStyle().Foreground(lipgloss.Color("183")).Italic(true).Render(
 		m.spinner.View() + "thinking ")
@@ -525,24 +507,13 @@ func (m model) renderMarquee() string {
 		windowW = 1
 	}
 
+	// Collapse newlines/tabs so reasoning stays on one line.
 	text := strings.ReplaceAll(m.thinkBuf, "\n", " ")
+	text = strings.ReplaceAll(text, "\t", " ")
+
 	r := []rune(text)
-	if len(r) == 0 {
-		text = ""
-	} else if utf8.RuneCountInString(text) > windowW {
-		padded := append(r, ' ', ' ', ' ')
-		n := len(padded)
-		off := m.thinkOff % n
-		end := off + windowW
-		if end > n {
-			end = n
-		}
-		visible := padded[off:end]
-		// If the window extends past the padded length, wrap to the front.
-		if off+windowW > n {
-			visible = append(visible, padded[:(off+windowW)-n]...)
-		}
-		text = string(visible)
+	if len(r) > windowW {
+		text = string(r[len(r)-windowW:])
 	}
 
 	textStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Italic(true)
