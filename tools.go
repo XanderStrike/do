@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -196,11 +197,28 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "bash", "-c", a.Command)
+		// Put bash in its own process group and kill the whole group on
+		// context cancellation. The default Cancel only kills bash itself,
+		// leaving child processes (very common with `bash -c`) as orphans
+		// that keep stdout open and make CombinedOutput hang. Killing the
+		// group tears down the entire tree. WaitDelay closes any stubborn
+		// pipes so a stuck grandchild can't block the read forever.
+		cmd.Cancel = func() error {
+			if cmd.Process == nil {
+				return nil
+			}
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		cmd.WaitDelay = 2 * time.Second
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		out, err := cmd.CombinedOutput()
 		s := strings.TrimSpace(string(out))
 		if err != nil {
 			msg := err.Error()
-			if ctx.Err() == context.DeadlineExceeded {
+			switch {
+			case ctx.Err() == context.Canceled:
+				msg = "command interrupted by user"
+			case ctx.Err() == context.DeadlineExceeded:
 				msg = "command timed out after 60s"
 			}
 			if s == "" {
