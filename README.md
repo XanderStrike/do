@@ -19,6 +19,14 @@ Talks to any OpenAI-compatible chat completions endpoint (OpenAI, OpenRouter, Ol
 
 Honestly, probably not. What you _should_ do is vibe code your own harness that does exactly what you need it to do and nothing more. Feel free to point your agent at this repo to get it started.
 
+## Install
+
+```sh
+curl -fsSL https://git.standke.dev/xanderstrike/do/raw/branch/main/install.sh | sh
+```
+
+Installs the latest release as `doit` in `~/.local/bin`. Run it again to upgrade.
+
 ## Build
 
 ```sh
