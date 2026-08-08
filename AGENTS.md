@@ -67,6 +67,10 @@ That's the whole codebase — four files, ~1,300 LOC. Keep it minimal.
   still goes to the LLM (and the session). `shell` output is additionally
   capped at 20k chars in tools.go via `truncate`; `read_file` output is not
   capped. `truncateOneLine` shortens tool-call args in the view header.
+- **Assistant messages are rendered as markdown** through a package-level
+  glamour renderer (`renderMarkdown` in main.go, theme picked from the
+  terminal background via termenv). Word wrap is disabled there — the
+  viewport's `ansi.Wrap` pass does the wrapping so resize still reflows.
 - Styling uses lipgloss color codes: user=63, assistant=36, tool=220,
   result=245, dim=241, error=203.
 

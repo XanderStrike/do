@@ -23,8 +23,10 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
 var (
@@ -57,6 +59,30 @@ type model struct {
 	cancel    context.CancelFunc // cancel the current agent turn (nil if idle)
 	thinking  bool   // marquee visible (model emitting reasoning tokens)
 	thinkBuf  string // accumulated reasoning text (display only, not persisted)
+}
+
+// mdRenderer renders assistant markdown to ANSI. Word wrap is disabled here
+// (WithWordWrap(0)): the viewport's ansi.Wrap pass in refreshViewport wraps at
+// the live width, so resizing still reflows. The theme matches the terminal
+// background via termenv (deliberately not WithAutoStyle, which degrades to
+// literal markdown when os.Stdout isn't a terminal).
+var mdRenderer, _ = glamour.NewTermRenderer(glamour.WithStandardStyle(mdStyle()), glamour.WithWordWrap(0))
+
+func mdStyle() string {
+	if termenv.HasDarkBackground() {
+		return "dark"
+	}
+	return "light"
+}
+
+// renderMarkdown renders markdown to ANSI for display, falling back to the
+// raw text if rendering fails.
+func renderMarkdown(s string) string {
+	out, err := mdRenderer.Render(s)
+	if err != nil {
+		return s
+	}
+	return strings.Trim(out, "\n")
 }
 
 // Messages exchanged between the agent goroutine and the TUI.
@@ -226,7 +252,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, cmd)
 
 	case assistantMsg:
-		m.appendBlock(assistantStyle.Render("● assistant") + "\n" + msg.text)
+		m.appendBlock(assistantStyle.Render("● assistant") + "\n" + renderMarkdown(msg.text))
 		m.refreshViewport()
 
 	case usageMsg:
@@ -597,7 +623,7 @@ func renderHistoryBlock(msg Message) string {
 	case "assistant":
 		s := assistantStyle.Render("● assistant")
 		if msg.Content != "" {
-			s += "\n" + msg.Content
+			s += "\n" + renderMarkdown(msg.Content)
 		}
 		for _, tc := range msg.ToolCalls {
 			s += "\n" + toolStyle.Render("↳ "+tc.Function.Name+" ") + dimStyle.Render(truncateOneLine(tc.Function.Arguments))
@@ -664,7 +690,7 @@ func runCLI(prompt string) {
 		case assistantMsg:
 			if v.text != "" {
 				fmt.Println(assistantStyle.Render("● assistant"))
-				fmt.Println(v.text)
+				fmt.Println(renderMarkdown(v.text))
 				fmt.Println()
 			}
 		case toolStartMsg:
