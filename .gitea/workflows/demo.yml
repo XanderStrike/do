@@ -1,0 +1,87 @@
+name: Record Demo
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: Prompt to run in the demo (CLI mode, in a fresh empty dir)
+        required: false
+        default: "create a toy html web page"
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+
+      - name: Build do
+        run: go build -o do .
+
+      - name: Install asciinema + agg
+        run: |
+          curl -sSL -o /usr/local/bin/asciinema \
+            https://github.com/asciinema/asciinema/releases/download/v3.2.1/asciinema-x86_64-unknown-linux-gnu
+          curl -sSL -o /usr/local/bin/agg \
+            https://github.com/asciinema/agg/releases/download/v1.9.0/agg-x86_64-unknown-linux-gnu
+          chmod +x /usr/local/bin/asciinema /usr/local/bin/agg
+
+      - name: Record the demo
+        env:
+          DO_API_KEY: ${{ secrets.DO_API_KEY }}
+          DO_MODEL: ${{ secrets.DO_MODEL }}
+          DO_BASE_URL: ${{ secrets.DO_BASE_URL }}
+          PROMPT: ${{ github.event.inputs.prompt }}
+          TERM: xterm-256color
+        run: |
+          rm -rf demo-work && mkdir demo-work
+          asciinema rec demo.cast \
+            --headless \
+            --window-size 100x30 \
+            --idle-time-limit 2 \
+            --title "do demo" \
+            --command "cd demo-work && ../do \"\$PROMPT\""
+
+      - name: Convert to webp
+        run: |
+          agg demo.cast demo.gif
+          convert demo.gif do.webp
+          ls -la do.webp
+
+      - name: Open PR updating do.webp
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITEA_API: https://git.standke.dev/api/v1
+          REPO: xanderstrike/do
+        run: |
+          set -euo pipefail
+          git config user.name "do-demo"
+          git config user.email "do-demo@users.noreply.git.standke.dev"
+          BRANCH=demo/refresh-do.webp
+
+          git checkout -B "$BRANCH"
+          git add do.webp
+          if git diff --cached --quiet; then
+            echo "do.webp unchanged, nothing to commit"
+            exit 0
+          fi
+          git commit -m "demo: refresh do.webp"
+          git push -f origin "$BRANCH"
+
+          EXISTING=$(curl -sS -H "Authorization: token ${GITHUB_TOKEN}" \
+            "${GITEA_API}/repos/${REPO}/pulls?state=open" | \
+            python3 -c "import sys,json; print(next((str(p['number']) for p in json.load(sys.stdin) if p['head']['ref']=='${BRANCH}'), ''))")
+          if [ -n "$EXISTING" ]; then
+            echo "PR #${EXISTING} already open for ${BRANCH}, force-pushed the update"
+          else
+            curl -sS -X POST \
+              -H "Authorization: token ${GITHUB_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d "{\"title\":\"demo: refresh do.webp\",\"head\":\"${BRANCH}\",\"base\":\"main\",\"body\":\"Automated from the **Record Demo** workflow: records a fresh demo of \\\`do\\\` in CLI mode with asciinema and updates the README screenshot.\"}" \
+              "${GITEA_API}/repos/${REPO}/pulls"
+            echo
+          fi
