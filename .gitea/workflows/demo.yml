@@ -81,14 +81,14 @@ jobs:
             echo "PR #${EXISTING} already open for ${BRANCH}, force-pushed the update"
           else
             python3 - "$BRANCH" > /tmp/pr.json <<'PYEOF'
-import json, sys
-print(json.dumps({
-    "title": "demo: refresh do.webp",
-    "head": sys.argv[1],
-    "base": "main",
-    "body": "Automated from the **Record Demo** workflow: records a fresh demo of `do` in CLI mode with asciinema and updates the README screenshot.",
-}))
-PYEOF
+          import json, sys
+          print(json.dumps({
+              "title": "demo: refresh do.webp",
+              "head": sys.argv[1],
+              "base": "main",
+              "body": "Automated from the **Record Demo** workflow: records a fresh demo of `do` in CLI mode with asciinema and updates the README screenshot.",
+          }))
+          PYEOF
             RESP=$(curl -sS -X POST \
               -H "Authorization: token ${GITHUB_TOKEN}" \
               -H "Content-Type: application/json" \
