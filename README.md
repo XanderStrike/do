@@ -4,7 +4,7 @@ A super-minimal terminal coding agent built with Go + [Bubble Tea](https://githu
 
 ![](do.webp)
 
-~1000 loc, ~7mb binary, <200tok system prompt, runs on a potato and looks good doing it.
+~1,300 loc, ~10mb binary, <200tok system prompt, runs on a potato and looks good doing it.
 
 Four tools, that's it:
 

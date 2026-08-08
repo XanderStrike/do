@@ -17,7 +17,7 @@ go build -o do
 ./do fix the typo       # CLI mode: single prompt, no TUI
 ```
 
-Config via environment (or `.env`, which is gitignored):
+Config via environment:
 
 ```
 DO_BASE_URL=https://api.openai.com/v1   # or http://localhost:11434/v1 (Ollama), etc.
@@ -30,22 +30,22 @@ DO_MODEL=gpt-4o
 | File      | Responsibility                                                       |
 |-----------|----------------------------------------------------------------------|
 | `main.go` | Bubble Tea TUI: viewport, textarea, spinner. The agent loop goroutine + system prompt. Also `runCLI` for non-interactive mode. |
-| `llm.go`  | HTTP client for `/chat/completions` with tool calling. `LLMClient`, `Message`, `ToolCall` types. |
+| `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. |
 | `tools.go`| Tool JSON-schema definitions + `runTool` dispatch + `editFile` helper. |
 | `session.go` | Session persistence: saves conversation to `.do-session` in cwd, auto-resumes. |
 
-That's the whole codebase — four files, ~960 LOC. Keep it minimal.
+That's the whole codebase — four files, ~1,300 LOC. Keep it minimal.
 
 ## Architecture
 
 - The TUI (`model`) holds conversation history as a shared `*[]Message` so the
   agent goroutine can mutate it.
-- `runAgent` (main.go) is the loop: call `LLMClient.Complete` → if tool calls
-  present, execute each via `runTool`, append tool results to history, repeat.
-  When the LLM returns plain text with no tool calls, the turn is done.
+- `runAgent` (main.go) is the loop: call `LLMClient.CompleteStream` → if tool
+  calls present, execute each via `runTool`, append tool results to history,
+  repeat. When the LLM returns plain text with no tool calls, the turn is done.
 - A package-level `prog *tea.Program` lets the goroutine send messages
   (`assistantMsg`, `toolStartMsg`, `toolResultMsg`, `usageMsg`, `errMsg`,
-  `doneMsg`, `stopMsg`) back to the UI.
+  `doneMsg`, `stopMsg`, `thinkingDeltaMsg`, `thinkingEndMsg`) back to the UI.
 - `do` reads `AGENTS.md` files from cwd up to the filesystem root and injects
   them (root-first, cwd last) into the system prompt via `loadAgentsContext`.
   This file is both agent guidance and live context for the running agent.
@@ -62,11 +62,11 @@ That's the whole codebase — four files, ~960 LOC. Keep it minimal.
 - **Error strings from tools are just strings.** `runTool` returns a string,
   not an error; error messages are prefixed with `"error:"` and fed back to
   the LLM as the tool result. Keep this pattern.
-- **Tool results get truncated** before display and before going into the
-  conversation. The view caps results to `maxResultLines` (10) lines via
-  `truncateLines` in main.go; full content still goes to the LLM. `shell`
-  output is also capped in tools.go via `truncate`. `truncateOneLine` shortens
-  tool-call args in the view header.
+- **Tool results are truncated for display only.** The view caps results to
+  `maxResultLines` (10) lines via `truncateLines` in main.go; full content
+  still goes to the LLM (and the session). `shell` output is additionally
+  capped at 20k chars in tools.go via `truncate`; `read_file` output is not
+  capped. `truncateOneLine` shortens tool-call args in the view header.
 - Styling uses lipgloss color codes: user=63, assistant=36, tool=220,
   result=245, dim=241, error=203.
 
@@ -86,7 +86,7 @@ That's the whole codebase — four files, ~960 LOC. Keep it minimal.
 
 - Fix bugs (check the gotchas above).
 - Add a tool (new entry in `tools()`, new case in `runTool`).
-- Support streaming responses (would touch `llm.go` and `main.go`).
+- Tweak the reasoning marquee / thinking display (touches `main.go` and `llm.go`).
 - Add tests (currently none).
 - Adjust the system prompt in `systemPrompt()` in main.go.
 
@@ -104,8 +104,8 @@ work into one giant commit. Keep commit messages short and descriptive.
 
 Only do this when explicitly asked. The Gitea workflow (`.gitea/workflows/build.yml`)
 triggers on pushing a `v*` tag. It cross-compiles binaries
-(linux/arm64, linux/amd64, darwin/arm64, linux/arm-v7) and creates a Gitea
-release with them as assets.
+(linux/arm64, linux/amd64, darwin/arm64, darwin/amd64, linux/arm-v7) and
+creates a Gitea release with them as assets.
 
 ```sh
 git tag vX.Y.Z
