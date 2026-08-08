@@ -80,10 +80,24 @@ jobs:
           if [ -n "$EXISTING" ]; then
             echo "PR #${EXISTING} already open for ${BRANCH}, force-pushed the update"
           else
-            curl -sS -X POST \
+            python3 - "$BRANCH" > /tmp/pr.json <<'PYEOF'
+import json, sys
+print(json.dumps({
+    "title": "demo: refresh do.webp",
+    "head": sys.argv[1],
+    "base": "main",
+    "body": "Automated from the **Record Demo** workflow: records a fresh demo of `do` in CLI mode with asciinema and updates the README screenshot.",
+}))
+PYEOF
+            RESP=$(curl -sS -X POST \
               -H "Authorization: token ${GITHUB_TOKEN}" \
               -H "Content-Type: application/json" \
-              -d "{\"title\":\"demo: refresh do.webp\",\"head\":\"${BRANCH}\",\"base\":\"main\",\"body\":\"Automated from the **Record Demo** workflow: records a fresh demo of \\\`do\\\` in CLI mode with asciinema and updates the README screenshot.\"}" \
-              "${GITEA_API}/repos/${REPO}/pulls"
-            echo
+              --data-binary @/tmp/pr.json \
+              "${GITEA_API}/repos/${REPO}/pulls")
+            if echo "$RESP" | python3 -c "import sys,json; sys.exit(0 if 'number' in json.load(sys.stdin) else 1)"; then
+              echo "PR created: $(echo "$RESP" | python3 -c "import sys,json; print(json.load(sys.stdin)['number'])")"
+            else
+              echo "Failed to create PR: $RESP" >&2
+              exit 1
+            fi
           fi
