@@ -1,0 +1,117 @@
+name: Record Demo
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: Prompt to run in the demo (CLI mode, in a fresh empty dir)
+        required: false
+        default: "initialize a repo, generate an html index page for a restaurant then commit, then create a dockerfile and readme and commit, then output a detailed markdown summary"
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+
+      - name: Build do
+        run: go build -o do .
+
+      - name: Install asciinema + agg
+        run: |
+          # github.com release downloads are flaky from the runner; retry hard
+          curl --retry 8 --retry-all-errors --retry-delay 3 -fsSL -o /usr/local/bin/asciinema \
+            https://github.com/asciinema/asciinema/releases/download/v3.2.1/asciinema-x86_64-unknown-linux-gnu
+          curl --retry 8 --retry-all-errors --retry-delay 3 -fsSL -o /usr/local/bin/agg \
+            https://github.com/asciinema/agg/releases/download/v1.9.0/agg-x86_64-unknown-linux-gnu
+          chmod +x /usr/local/bin/asciinema /usr/local/bin/agg
+
+      - name: Record the demo
+        env:
+          DO_API_KEY: ${{ secrets.DO_API_KEY }}
+          DO_MODEL: ${{ secrets.DO_MODEL }}
+          DO_BASE_URL: ${{ secrets.DO_BASE_URL }}
+          PROMPT: ${{ github.event.inputs.prompt }}
+          TERM: xterm-256color
+        run: |
+          # demo-work lives outside the checkout (/tmp) so the demo's git
+          # commands can never touch the real repo — no .git to walk up to.
+          # the container is ephemeral, so nothing to clean up afterward
+          rm -rf /tmp/demo-work && mkdir -p /tmp/demo-work
+          asciinema rec demo.cast \
+            --headless \
+            --window-size 200x60 \
+            --idle-time-limit 2 \
+            --title "do demo" \
+            --command "cd /tmp/demo-work && \"${GITHUB_WORKSPACE}/do\" \"\$PROMPT\""
+
+      - name: Convert to webp
+        run: |
+          # half-size font (8 vs 16 default) on a 2x terminal (200x60) keeps the
+          # same visible area; --speed 2 plays back at double speed
+          agg demo.cast demo.gif --font-size 8 --speed 4
+          # coalesce normalizes agg's partial frames to full canvas — IM6's
+          # webp writer errors with "Invalid frame dimensions" otherwise
+          # the ! resize pins the exact canvas regardless of font metrics
+          convert demo.gif -coalesce -resize 960x524! -loop 0 do.webp
+          ls -la do.webp
+
+      - name: Open PR updating do.webp
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITEA_API: https://git.standke.dev/api/v1
+          REPO: xanderstrike/do
+        run: |
+          set -euo pipefail
+          git config user.name "do-demo"
+          git config user.email "do-demo@users.noreply.git.standke.dev"
+          BRANCH=demo/refresh-do.webp
+
+          git checkout -B "$BRANCH"
+          git add do.webp
+          # guard: only do.webp may ever be staged for the demo PR — fail loudly
+          # instead of shipping demo work on the branch
+          if [ "$(git diff --cached --name-only)" != "do.webp" ]; then
+            echo "unexpected files staged for demo PR:" >&2
+            git diff --cached --name-only >&2
+            exit 1
+          fi
+          if git diff --cached --quiet; then
+            echo "do.webp unchanged, nothing to commit"
+            exit 0
+          fi
+          git commit -m "demo: refresh do.webp"
+          git push -f origin "$BRANCH"
+
+          EXISTING=$(curl -sS -H "Authorization: token ${GITHUB_TOKEN}" \
+            "${GITEA_API}/repos/${REPO}/pulls?state=open" | \
+            python3 -c "import sys,json; print(next((str(p['number']) for p in json.load(sys.stdin) if p['head']['ref']=='${BRANCH}'), ''))")
+          if [ -n "$EXISTING" ]; then
+            echo "PR #${EXISTING} already open for ${BRANCH}, force-pushed the update"
+          else
+            python3 - "$BRANCH" > /tmp/pr.json <<'PYEOF'
+          import json, sys
+          print(json.dumps({
+              "title": "demo: refresh do.webp",
+              "head": sys.argv[1],
+              "base": "main",
+              "body": "Automated from the **Record Demo** workflow: records a fresh demo of `do` in CLI mode with asciinema and updates the README screenshot.",
+          }))
+          PYEOF
+            RESP=$(curl -sS -X POST \
+              -H "Authorization: token ${GITHUB_TOKEN}" \
+              -H "Content-Type: application/json" \
+              --data-binary @/tmp/pr.json \
+              "${GITEA_API}/repos/${REPO}/pulls")
+            if echo "$RESP" | python3 -c "import sys,json; sys.exit(0 if 'number' in json.load(sys.stdin) else 1)"; then
+              echo "PR created: $(echo "$RESP" | python3 -c "import sys,json; print(json.load(sys.stdin)['number'])")"
+            else
+              echo "Failed to create PR: $RESP" >&2
+              exit 1
+            fi
+          fi
