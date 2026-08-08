@@ -49,7 +49,9 @@ jobs:
       - name: Convert to webp
         run: |
           agg demo.cast demo.gif
-          convert demo.gif do.webp
+          # coalesce normalizes agg's partial frames to full canvas — IM6's
+          # webp writer errors with "Invalid frame dimensions" otherwise
+          convert demo.gif -coalesce -loop 0 do.webp
           ls -la do.webp
 
       - name: Open PR updating do.webp
