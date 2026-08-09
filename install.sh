@@ -133,7 +133,8 @@ fi
 
 case ":$PATH:" in
     *":${INSTALL_DIR}:"*) ;;
-    *) cat <<EOF
+    *)
+        cat <<EOF
 
   doit installed to ${DEST}, which is not on your PATH.
   Add this to your shell profile:
@@ -141,6 +142,17 @@ case ":$PATH:" in
       export PATH="${INSTALL_DIR}:\$PATH"
 
 EOF
+        # offer to have doit wire up the PATH itself
+        if [ -e /dev/tty ]; then
+            printf "  Have doit add this to your shell profile? [Y/n] "
+            IFS= read -r ANSWER < /dev/tty
+            case "$ANSWER" in
+                ""|[yY]|[yY][eE][sS])
+                    "$DEST" "add ${INSTALL_DIR} to my PATH in my current shell's profile" \
+                        || echo "  doit exited with an error — add the line above manually." >&2
+                    ;;
+            esac
+        fi
         ;;
 esac
 
