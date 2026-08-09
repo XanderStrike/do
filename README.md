@@ -29,6 +29,8 @@ Installs the latest release as `doit` in `~/.local/bin`. Run it again to upgrade
 If no config file and no `DO_*` env vars exist, it'll ask for your url/model/key
 and write `~/.config/do/config.json` for you.
 
+If you're not on my network and therefore don't have access to git.standke.dev then uh, you'll just have to build it yourself.
+
 ## Build
 
 ```sh
