@@ -92,25 +92,28 @@ escape_json() {
 
 if [ -f "$CONFIG_FILE" ] || [ -n "$DO_BASE_URL" ] || [ -n "$DO_API_KEY" ] || [ -n "$DO_MODEL" ]; then
     echo "model config: using existing config or env overrides"
-elif [ ! -t 0 ]; then
+elif [ ! -e /dev/tty ]; then
     echo "no model config found — set DO_BASE_URL/DO_API_KEY/DO_MODEL or create ${CONFIG_FILE}"
 else
     echo
     echo "no model config found — let's set one up (or skip and use DO_BASE_URL/DO_API_KEY/DO_MODEL)."
+    # read from /dev/tty: when run as `curl ... | sh` stdin is the pipe,
+    # not the terminal, so prompt on the tty directly.
+    TTY=/dev/tty
 
     printf "base_url [https://api.openai.com/v1]: "
-    IFS= read -r BASE_URL
+    IFS= read -r BASE_URL < "$TTY"
     [ -z "$BASE_URL" ] && BASE_URL="https://api.openai.com/v1"
 
     printf "model [gpt-4o]: "
-    IFS= read -r MODEL
+    IFS= read -r MODEL < "$TTY"
     [ -z "$MODEL" ] && MODEL="gpt-4o"
 
     printf "api_key: "
-    stty -echo
-    trap 'stty echo' EXIT INT TERM
-    IFS= read -r API_KEY
-    stty echo
+    stty -echo < "$TTY"
+    trap 'stty echo < /dev/tty' EXIT INT TERM
+    IFS= read -r API_KEY < "$TTY"
+    stty echo < "$TTY"
     trap - EXIT INT TERM
     printf "\n"
 
