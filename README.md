@@ -35,22 +35,39 @@ go build -o do
 
 ## Configure
 
-Model config lives in `~/.config/do/config.json` (or `$XDG_CONFIG_HOME/do/config.json`):
+Model config lives in `~/.config/do/config.json` (or `$XDG_CONFIG_HOME/do/config.json`)
+as a list of presets you can cycle through with **Tab / Shift+Tab** in the TUI:
 
 ```json
 {
-  "base_url": "https://api.deepseek.com",
-  "api_key": "${DEEPSEEK_API_KEY}",
-  "model": "deepseek-v4-flash"
+  "presets": [
+    {
+      "name": "deepseek",
+      "base_url": "https://api.deepseek.com",
+      "api_key": "${DEEPSEEK_API_KEY}",
+      "model": "deepseek-v4-flash"
+    },
+    {
+      "name": "z.ai",
+      "base_url": "https://api.z.ai/api/paas/v4",
+      "api_key": "${ZAI_API_KEY}",
+      "model": "glm-5.2"
+    }
+  ]
 }
 ```
 
-Omit a field to fall back to the default (`https://api.openai.com/v1`, `gpt-4o`).
-`${VAR}` values are expanded from the environment, so keys can stay in your
-shell env while the rest of the config sits in the file. The `DO_BASE_URL`,
-`DO_API_KEY`, and `DO_MODEL` env vars override the file — handy for pointing at
-a local server (`http://localhost:11434/v1` for Ollama, `http://localhost:1234/v1`
-for LM Studio) or switching providers on the fly.
+Each preset needs an OpenAI-compatible `base_url`, an `api_key`, and a `model`;
+`name` is optional (shown in the status bar and on switch). `${VAR}` values are
+expanded from the environment, so keys can stay in your shell env. Omit fields
+to fall back to the defaults (`https://api.openai.com/v1`, `gpt-4o`).
+
+The active preset persists to the XDG state home and is restored on next
+launch. The `DO_BASE_URL`, `DO_API_KEY`, and `DO_MODEL` env vars override the
+active preset — handy for pointing at a local server
+(`http://localhost:11434/v1` for Ollama, `http://localhost:1234/v1` for LM
+Studio) or switching providers on the fly. A flat single-object config
+(`base_url`/`api_key`/`model` at the top level, no `presets`) still works.
 
 ## AGENTS.md
 

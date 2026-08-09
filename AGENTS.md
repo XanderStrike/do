@@ -17,25 +17,38 @@ go build -o do
 ./do fix the typo       # CLI mode: single prompt, no TUI
 ```
 
-Config via `~/.config/do/config.json` (or `$XDG_CONFIG_HOME/do/config.json`):
+Config via `~/.config/do/config.json` (or `$XDG_CONFIG_HOME/do/config.json`) as a
+list of presets, cycled in the TUI with Tab / Shift+Tab:
 
 ```
 {
-  "base_url": "https://api.openai.com/v1",
-  "api_key": "${OPENAI_API_KEY}",
-  "model": "gpt-4o"
+  "presets": [
+    {
+      "name": "deepseek",
+      "base_url": "https://api.deepseek.com",
+      "api_key": "${DEEPSEEK_API_KEY}",
+      "model": "deepseek-v4-flash"
+    },
+    {
+      "name": "z.ai",
+      "base_url": "https://api.z.ai/api/paas/v4",
+      "api_key": "${ZAI_API_KEY}",
+      "model": "glm-5.2"
+    }
+  ]
 }
 ```
 
 `${VAR}` values expand from the environment, so keys can stay in the shell env.
-The `DO_BASE_URL`, `DO_API_KEY`, `DO_MODEL` env vars override the file.
+The `DO_BASE_URL`, `DO_API_KEY`, `DO_MODEL` env vars override the active preset.
+The active preset persists to the XDG state home and restores on launch.
 
 ## Layout
 
 | File      | Responsibility                                                       |
 |-----------|----------------------------------------------------------------------|
 | `main.go` | Bubble Tea TUI: viewport, textarea, spinner. The agent loop goroutine + system prompt. Also `runCLI` for non-interactive mode. |
-| `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. Loads model config from `$XDG_CONFIG_HOME/do/config.json`. |
+| `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. Loads model presets from `$XDG_CONFIG_HOME/do/config.json`; Tab/Shift+Tab cycles them in the TUI. |
 | `tools.go`| Tool JSON-schema definitions + `runTool` dispatch + `editFile` helper. |
 | `session.go` | Session persistence: saves conversation to the XDG state home, auto-resumes. |
 

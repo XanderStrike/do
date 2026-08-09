@@ -103,7 +103,7 @@ func initialModel() model {
 	vp.SetContent("")
 
 	ta := textarea.New()
-	ta.Placeholder = "Ask me to build something... (Enter to send, Esc to stop/quit, Ctrl+L to clear session, Ctrl+C to force quit)"
+	ta.Placeholder = "Ask me to build something... (Enter to send, Tab to switch model, Esc to stop/quit, Ctrl+L to clear session, Ctrl+C to force quit)"
 	ta.Focus()
 	ta.CharLimit = 0
 	ta.ShowLineNumbers = false
@@ -216,6 +216,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyCtrlL:
 			if !m.busy {
 				m.resetSession()
+			}
+			return m, nil
+		case tea.KeyTab:
+			if !m.busy {
+				m.cyclePreset(1)
+			}
+			return m, nil
+		case tea.KeyShiftTab:
+			if !m.busy {
+				m.cyclePreset(-1)
 			}
 			return m, nil
 		case tea.KeyEsc:
@@ -357,6 +367,18 @@ func (m *model) flushSteering() {
 	m.submit(input)
 }
 
+// cyclePreset rotates the model/preset selection and shows a note in the
+// transcript so the switch is visible. No-op with fewer than two presets.
+func (m *model) cyclePreset(delta int) {
+	before := m.llm.ModelLabel()
+	m.llm.cyclePreset(delta)
+	if m.llm.ModelLabel() == before {
+		return // no change (single preset)
+	}
+	m.appendBlock(dimStyle.Render("↻ " + m.llm.ModelLabel()))
+	m.refreshViewport()
+}
+
 // resetSession deletes the persisted session file in the XDG state home and
 // clears all conversation history and rendered blocks, keeping only the system
 // prompt.
@@ -493,7 +515,7 @@ func (m model) View() string {
 	if br := gitBranch(m.cwd); br != "" {
 		rest += " (" + br + ")"
 	}
-	rest += " - " + m.llm.Model
+	rest += " - " + m.llm.ModelLabel()
 	if m.usage != nil {
 		rest += fmt.Sprintf(" - %s↑ %s↓ tok",
 			comma(m.usage.PromptTokens), comma(m.usage.CompletionTokens))
@@ -644,11 +666,13 @@ func main() {
 		fmt.Fprintf(out, "Run an interactive agent, or pass a prompt for non-interactive mode.\n\n")
 		fmt.Fprintf(out, "Flags:\n")
 		flag.PrintDefaults()
-		fmt.Fprintf(out, "\nConfig (env overrides the file):\n")
-		fmt.Fprintf(out, "  $XDG_CONFIG_HOME/do/config.json  base_url, api_key, model (default ~/.config/do/config.json)\n")
+		fmt.Fprintf(out, "\nConfig (env overrides the config file):\n")
+		fmt.Fprintf(out, "  $XDG_CONFIG_HOME/do/config.json  list of presets: {name, base_url, api_key, model} (default ~/.config/do/config.json)\n")
 		fmt.Fprintf(out, "  DO_BASE_URL  OpenAI-compatible API base URL (default: https://api.openai.com/v1)\n")
 		fmt.Fprintf(out, "  DO_API_KEY   API key for the endpoint\n")
 		fmt.Fprintf(out, "  DO_MODEL     model name to use (default: gpt-4o)\n")
+		fmt.Fprintf(out, "\nKeys:\n")
+		fmt.Fprintf(out, "  Tab / Shift+Tab  cycle model presets\n")
 	}
 	flag.BoolVar(&ephemeral, "ephemeral", false, "don't read or write the session file")
 	flag.BoolVar(&ephemeral, "e", false, "shorthand for --ephemeral")

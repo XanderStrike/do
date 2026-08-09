@@ -2,9 +2,11 @@ package main
 
 // Minimal OpenAI-compatible chat completions client with tool calling and
 // streaming. Works with OpenAI, OpenRouter, local servers (Ollama, LM Studio),
-// etc. Configure via $XDG_CONFIG_HOME/do/config.json (base_url, api_key,
-// model) or env: DO_BASE_URL, DO_API_KEY, DO_MODEL — env wins over the file,
-// the file wins over the built-in defaults.
+// etc. Configure via $XDG_CONFIG_HOME/do/config.json as a list of presets
+// (base_url, api_key, model, name) or env: DO_BASE_URL, DO_API_KEY, DO_MODEL.
+// Env wins over the active preset, which wins over the built-in defaults.
+// The active preset persists to the XDG state home and is restored on launch;
+// the TUI cycles presets with Tab / Shift+Tab.
 
 import (
 	"bufio"
@@ -80,15 +82,26 @@ type LLMClient struct {
 	APIKey  string
 	Model   string
 	HTTP    *http.Client
+	presets []Preset // all configured presets (cycling rotates through these)
+	active  int      // index of the active preset
 }
 
-// config is the model configuration read from the XDG config home. All fields
-// are optional; environment variables take precedence over the file, which
-// takes precedence over the built-in defaults.
-type config struct {
+// Preset is one provider/model entry from the config file: an optional name
+// (shown when cycling), an OpenAI-compatible base URL, an API key, and the
+// model to use. All fields are optional; empty ones fall back to defaults.
+type Preset struct {
+	Name    string `json:"name"`
 	BaseURL string `json:"base_url"`
 	APIKey  string `json:"api_key"`
 	Model   string `json:"model"`
+}
+
+// config is the model configuration read from the XDG config home. It accepts
+// either a "presets" list or, for backward compatibility, a single flat
+// object (treated as one preset).
+type config struct {
+	Presets []Preset `json:"presets"`
+	Preset           // anonymous: catches the flat single-preset shape
 }
 
 // configDir returns the do config directory under the XDG config home,
@@ -110,49 +123,129 @@ func configPath() string {
 	return filepath.Join(configDir(), "config.json")
 }
 
-// loadConfig reads the model config from the XDG config home. A missing or
-// malformed file yields an empty config (defaults apply). Values may contain
-// ${VAR} references, which are expanded from the environment so API keys can
-// stay out of the file.
-func loadConfig() config {
+// loadPresets reads the model presets from the XDG config home. A missing or
+// malformed file yields no presets. A flat single-preset config (base_url,
+// api_key, model at the top level) is accepted for backward compatibility.
+// Values may contain ${VAR} references, which are expanded from the
+// environment so API keys can stay out of the file.
+func loadPresets() []Preset {
 	var cfg config
 	data, err := os.ReadFile(configPath())
 	if err != nil {
-		return cfg
+		return nil
 	}
 	_ = json.Unmarshal(data, &cfg)
-	cfg.BaseURL = os.ExpandEnv(cfg.BaseURL)
-	cfg.APIKey = os.ExpandEnv(cfg.APIKey)
-	cfg.Model = os.ExpandEnv(cfg.Model)
-	return cfg
+
+	var presets []Preset
+	if len(cfg.Presets) > 0 {
+		presets = cfg.Presets
+	} else if cfg.Preset != (Preset{}) {
+		// Flat single-preset shape.
+		presets = []Preset{cfg.Preset}
+	}
+	for i := range presets {
+		presets[i].Name = os.ExpandEnv(presets[i].Name)
+		presets[i].BaseURL = os.ExpandEnv(presets[i].BaseURL)
+		presets[i].APIKey = os.ExpandEnv(presets[i].APIKey)
+		presets[i].Model = os.ExpandEnv(presets[i].Model)
+	}
+	return presets
+}
+
+// activePresetPath is where the name of the active preset is persisted, in the
+// XDG state home, so the choice survives restarts.
+func activePresetPath() string {
+	return filepath.Join(stateDir(), "active-preset")
+}
+
+// saveActivePreset persists the active preset's name (best-effort).
+func saveActivePreset(name string) {
+	if name == "" {
+		return
+	}
+	os.MkdirAll(stateDir(), 0o755)
+	os.WriteFile(activePresetPath(), []byte(name), 0o644)
+}
+
+// loadActivePreset returns the persisted active preset name, if any.
+func loadActivePreset() string {
+	data, err := os.ReadFile(activePresetPath())
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }
 
 func newLLMClient() *LLMClient {
-	cfg := loadConfig()
-	base := os.Getenv("DO_BASE_URL")
-	if base == "" {
-		base = cfg.BaseURL
+	c := &LLMClient{HTTP: &http.Client{Timeout: 5 * time.Minute}}
+
+	// Start from the persisted active preset, else the first one.
+	c.presets = loadPresets()
+	if len(c.presets) > 0 {
+		active := loadActivePreset()
+		for i, p := range c.presets {
+			if p.Name != "" && p.Name == active {
+				c.active = i
+				break
+			}
+		}
+		c.applyPreset()
 	}
-	if base == "" {
-		base = "https://api.openai.com/v1"
+
+	// Env overrides the active preset (construction-time only; cycling between
+	// presets applies the preset wholesale — an explicit user choice).
+	c.BaseURL = firstNonEmpty(os.Getenv("DO_BASE_URL"), c.BaseURL, "https://api.openai.com/v1")
+	c.Model = firstNonEmpty(os.Getenv("DO_MODEL"), c.Model, "gpt-4o")
+	c.APIKey = firstNonEmpty(os.Getenv("DO_API_KEY"), c.APIKey)
+	return c
+}
+
+// applyPreset copies the active preset's fields onto the client.
+func (c *LLMClient) applyPreset() {
+	if len(c.presets) == 0 {
+		return
 	}
-	model := os.Getenv("DO_MODEL")
-	if model == "" {
-		model = cfg.Model
+	p := c.presets[c.active]
+	c.BaseURL = p.BaseURL
+	c.APIKey = p.APIKey
+	c.Model = p.Model
+}
+
+// cyclePreset rotates the active preset by delta (+1 forward, -1 backward),
+// applies it, and persists the choice. No-op with fewer than two presets.
+func (c *LLMClient) cyclePreset(delta int) {
+	if len(c.presets) < 2 {
+		return
 	}
-	if model == "" {
-		model = "gpt-4o"
+	c.active = (c.active + delta + len(c.presets)) % len(c.presets)
+	c.applyPreset()
+	saveActivePreset(c.presets[c.active].Name)
+}
+
+// activePresetName returns the active preset's name ("" for the default).
+func (c *LLMClient) activePresetName() string {
+	if len(c.presets) == 0 || c.presets[c.active].Name == "" {
+		return ""
 	}
-	key := os.Getenv("DO_API_KEY")
-	if key == "" {
-		key = cfg.APIKey
+	return c.presets[c.active].Name
+}
+
+// ModelLabel renders the model for the status bar, e.g. "glm-5.2 (z.ai)" when
+// the preset has a name, or just "gpt-4o" otherwise.
+func (c *LLMClient) ModelLabel() string {
+	if name := c.activePresetName(); name != "" && name != c.Model {
+		return c.Model + " (" + name + ")"
 	}
-	return &LLMClient{
-		BaseURL: base,
-		APIKey:  key,
-		Model:   model,
-		HTTP:    &http.Client{Timeout: 5 * time.Minute},
+	return c.Model
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
 	}
+	return ""
 }
 
 // CompleteStream sends the conversation as a streaming request and returns
