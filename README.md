@@ -35,13 +35,22 @@ go build -o do
 
 ## Configure
 
-```sh
-export DO_BASE_URL=https://api.openai.com/v1   # default
-export DO_API_KEY=sk-...
-export DO_MODEL=gpt-4o                          # default
+Model config lives in `~/.config/do/config.json` (or `$XDG_CONFIG_HOME/do/config.json`):
+
+```json
+{
+  "base_url": "https://api.deepseek.com",
+  "api_key": "${DEEPSEEK_API_KEY}",
+  "model": "deepseek-v4-flash"
+}
 ```
 
-Point `DO_BASE_URL` at a local server (e.g. `http://localhost:11434/v1` for Ollama, `http://localhost:1234/v1` for LM Studio) and drop the key.
+Omit a field to fall back to the default (`https://api.openai.com/v1`, `gpt-4o`).
+`${VAR}` values are expanded from the environment, so keys can stay in your
+shell env while the rest of the config sits in the file. The `DO_BASE_URL`,
+`DO_API_KEY`, and `DO_MODEL` env vars override the file — handy for pointing at
+a local server (`http://localhost:11434/v1` for Ollama, `http://localhost:1234/v1`
+for LM Studio) or switching providers on the fly.
 
 ## AGENTS.md
 

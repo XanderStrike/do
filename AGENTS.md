@@ -17,20 +17,25 @@ go build -o do
 ./do fix the typo       # CLI mode: single prompt, no TUI
 ```
 
-Config via environment:
+Config via `~/.config/do/config.json` (or `$XDG_CONFIG_HOME/do/config.json`):
 
 ```
-DO_BASE_URL=https://api.openai.com/v1   # or http://localhost:11434/v1 (Ollama), etc.
-DO_API_KEY=sk-...
-DO_MODEL=gpt-4o
+{
+  "base_url": "https://api.openai.com/v1",
+  "api_key": "${OPENAI_API_KEY}",
+  "model": "gpt-4o"
+}
 ```
+
+`${VAR}` values expand from the environment, so keys can stay in the shell env.
+The `DO_BASE_URL`, `DO_API_KEY`, `DO_MODEL` env vars override the file.
 
 ## Layout
 
 | File      | Responsibility                                                       |
 |-----------|----------------------------------------------------------------------|
 | `main.go` | Bubble Tea TUI: viewport, textarea, spinner. The agent loop goroutine + system prompt. Also `runCLI` for non-interactive mode. |
-| `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. |
+| `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. Loads model config from `$XDG_CONFIG_HOME/do/config.json`. |
 | `tools.go`| Tool JSON-schema definitions + `runTool` dispatch + `editFile` helper. |
 | `session.go` | Session persistence: saves conversation to the XDG state home, auto-resumes. |
 
