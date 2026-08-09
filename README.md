@@ -68,8 +68,7 @@ The active preset persists to the XDG state home and is restored on next
 launch. The `DO_BASE_URL`, `DO_API_KEY`, and `DO_MODEL` env vars override the
 active preset — handy for pointing at a local server
 (`http://localhost:11434/v1` for Ollama, `http://localhost:1234/v1` for LM
-Studio) or switching providers on the fly. A flat single-object config
-(`base_url`/`api_key`/`model` at the top level, no `presets`) still works.
+Studio) or switching providers on the fly.
 
 ## AGENTS.md
 

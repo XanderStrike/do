@@ -96,12 +96,10 @@ type Preset struct {
 	Model   string `json:"model"`
 }
 
-// config is the model configuration read from the XDG config home. It accepts
-// either a "presets" list or, for backward compatibility, a single flat
-// object (treated as one preset).
+// config is the model configuration read from the XDG config home: a list of
+// presets.
 type config struct {
 	Presets []Preset `json:"presets"`
-	Preset           // anonymous: catches the flat single-preset shape
 }
 
 // configDir returns the do config directory under the XDG config home,
@@ -124,10 +122,9 @@ func configPath() string {
 }
 
 // loadPresets reads the model presets from the XDG config home. A missing or
-// malformed file yields no presets. A flat single-preset config (base_url,
-// api_key, model at the top level) is accepted for backward compatibility.
-// Values may contain ${VAR} references, which are expanded from the
-// environment so API keys can stay out of the file.
+// malformed file yields no presets. Values may contain ${VAR} references,
+// which are expanded from the environment so API keys can stay out of the
+// file.
 func loadPresets() []Preset {
 	var cfg config
 	data, err := os.ReadFile(configPath())
@@ -136,13 +133,7 @@ func loadPresets() []Preset {
 	}
 	_ = json.Unmarshal(data, &cfg)
 
-	var presets []Preset
-	if len(cfg.Presets) > 0 {
-		presets = cfg.Presets
-	} else if cfg.Preset != (Preset{}) {
-		// Flat single-preset shape.
-		presets = []Preset{cfg.Preset}
-	}
+	presets := cfg.Presets
 	for i := range presets {
 		presets[i].Name = os.ExpandEnv(presets[i].Name)
 		presets[i].BaseURL = os.ExpandEnv(presets[i].BaseURL)
