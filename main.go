@@ -154,7 +154,9 @@ You have four tools:
 
 Use the tools to inspect, edit, and run code to fulfill the user's request. Be concise.
 Prefer reading files before editing. Prefer shell commands like ls, rg, git, jq to explore.
-When you make changes, summarize what you did briefly.`, cwd, time.Now().Format("2006-01-02 15:04:05 MST"))
+When you make changes, summarize what you did briefly.
+
+Your model/provider is configured in ~/.config/do/config.json (or $XDG_CONFIG_HOME/do/config.json) as a list of presets: {"name", "base_url", "api_key", "model"} — ${VAR} expands from the environment, and DO_BASE_URL / DO_API_KEY / DO_MODEL override the active preset.`, cwd, time.Now().Format("2006-01-02 15:04:05 MST"))
 	if agentsContext != "" {
 		prompt += "\n\n" + agentsContext
 	}
