@@ -26,6 +26,8 @@ curl -fsSL https://git.standke.dev/xanderstrike/do/raw/branch/main/install.sh | 
 ```
 
 Installs the latest release as `doit` in `~/.local/bin`. Run it again to upgrade.
+If no config file and no `DO_*` env vars exist, it'll ask for your url/model/key
+and write `~/.config/do/config.json` for you.
 
 ## Build
 

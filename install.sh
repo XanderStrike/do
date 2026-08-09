@@ -77,6 +77,55 @@ fi
 mv "$TMPFILE" "$DEST"
 trap - EXIT
 
+# --- model config ------------------------------------------------------------
+# If there's no config file and no DO_* env overrides, collect the first
+# url/model/key interactively and write it to the XDG config home.
+
+XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${HOME}/.config}"
+CONFIG_DIR="${XDG_CONFIG_HOME}/do"
+CONFIG_FILE="${CONFIG_DIR}/config.json"
+
+# minimal JSON escaping so quotes/backslashes in values don't break the file
+escape_json() {
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+if [ -f "$CONFIG_FILE" ] || [ -n "$DO_BASE_URL" ] || [ -n "$DO_API_KEY" ] || [ -n "$DO_MODEL" ]; then
+    echo "model config: using existing config or env overrides"
+elif [ ! -t 0 ]; then
+    echo "no model config found — set DO_BASE_URL/DO_API_KEY/DO_MODEL or create ${CONFIG_FILE}"
+else
+    echo
+    echo "no model config found — let's set one up (or skip and use DO_BASE_URL/DO_API_KEY/DO_MODEL)."
+
+    printf "base_url [https://api.openai.com/v1]: "
+    IFS= read -r BASE_URL
+    [ -z "$BASE_URL" ] && BASE_URL="https://api.openai.com/v1"
+
+    printf "model [gpt-4o]: "
+    IFS= read -r MODEL
+    [ -z "$MODEL" ] && MODEL="gpt-4o"
+
+    printf "api_key: "
+    stty -echo
+    trap 'stty echo' EXIT INT TERM
+    IFS= read -r API_KEY
+    stty echo
+    trap - EXIT INT TERM
+    printf "\n"
+
+    mkdir -p "$CONFIG_DIR"
+    cat > "$CONFIG_FILE" <<EOF
+{
+  "base_url": "$(escape_json "$BASE_URL")",
+  "api_key": "$(escape_json "$API_KEY")",
+  "model": "$(escape_json "$MODEL")"
+}
+EOF
+    chmod 600 "$CONFIG_FILE"
+    echo "wrote model config to ${CONFIG_FILE}"
+fi
+
 # --- path check --------------------------------------------------------------
 
 case ":$PATH:" in
