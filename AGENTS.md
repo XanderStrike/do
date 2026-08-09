@@ -32,7 +32,7 @@ DO_MODEL=gpt-4o
 | `main.go` | Bubble Tea TUI: viewport, textarea, spinner. The agent loop goroutine + system prompt. Also `runCLI` for non-interactive mode. |
 | `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. |
 | `tools.go`| Tool JSON-schema definitions + `runTool` dispatch + `editFile` helper. |
-| `session.go` | Session persistence: saves conversation to `.do-session` in cwd, auto-resumes. |
+| `session.go` | Session persistence: saves conversation to the XDG state home, auto-resumes. |
 
 That's the whole codebase — four files, ~1,300 LOC. Keep it minimal.
 

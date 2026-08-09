@@ -126,7 +126,7 @@ func initialModel() model {
 		blocks:   []string{},
 	}
 
-	// Resume session if .do-session exists (unless --ephemeral).
+	// Resume session from the XDG state home (unless --ephemeral).
 	if !ephemeral {
 		if prior, usage := loadSession(cwd); len(prior) > 0 {
 			msgs = append(msgs, prior...)
@@ -357,8 +357,9 @@ func (m *model) flushSteering() {
 	m.submit(input)
 }
 
-// resetSession deletes the persisted .do-session file and clears all
-// conversation history and rendered blocks, keeping only the system prompt.
+// resetSession deletes the persisted session file in the XDG state home and
+// clears all conversation history and rendered blocks, keeping only the system
+// prompt.
 func (m *model) resetSession() {
 	os.Remove(sessionPath(m.cwd))
 	*m.conv = (*m.conv)[:1]

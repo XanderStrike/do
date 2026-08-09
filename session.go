@@ -1,15 +1,15 @@
 package main
 
-// Session persistence: saves conversation to .do-session in cwd, resumes
-// automatically if the file is present.
+// Session persistence: saves conversation to the XDG state home (default
+// ~/.local/state), one file per working directory, resumes automatically.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
 )
-
-const sessionFile = ".do-session"
 
 // sessionData is the persisted session format: conversation messages (sans
 // system prompt) plus the last-known token usage from the API.
@@ -18,13 +18,33 @@ type sessionData struct {
 	Usage    *Usage    `json:"usage,omitempty"`
 }
 
+// stateDir returns the do state directory under the XDG state home, honoring
+// $XDG_STATE_HOME and falling back to ~/.local/state per the XDG spec.
+func stateDir() string {
+	dir := os.Getenv("XDG_STATE_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			home = "."
+		}
+		dir = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(dir, "do")
+}
+
+// sessionPath returns the session file for cwd, stored under the XDG state
+// home and keyed by a hash of the working directory so each directory keeps
+// its own resumable session without dropping files into the repo.
 func sessionPath(cwd string) string {
-	return filepath.Join(cwd, sessionFile)
+	sum := sha256.Sum256([]byte(cwd))
+	name := hex.EncodeToString(sum[:8]) + ".json"
+	return filepath.Join(stateDir(), name)
 }
 
 // saveSession writes the conversation (excluding the system prompt at index 0)
-// and the last-known usage to the .do-session file in cwd. Silently ignores
-// errors — best-effort. No-op when ephemeral mode is active.
+// and the last-known usage to the per-directory session file in the XDG state
+// home. Silently ignores errors — best-effort. No-op when ephemeral mode is
+// active.
 func saveSession(cwd string, conv *[]Message, usage *Usage) {
 	if ephemeral {
 		return
@@ -42,6 +62,9 @@ func saveSession(cwd string, conv *[]Message, usage *Usage) {
 	// Atomic write: write to a temp file then rename, so a crash mid-write
 	// can't leave a truncated session that would nuke history on resume.
 	path := sessionPath(cwd)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return
@@ -49,9 +72,9 @@ func saveSession(cwd string, conv *[]Message, usage *Usage) {
 	os.Rename(tmp, path)
 }
 
-// loadSession reads .do-session from cwd. Returns messages (without system
-// prompt) and last-known usage, or nil if no session exists or it can't be
-// parsed.
+// loadSession reads the per-directory session file from the XDG state home.
+// Returns messages (without system prompt) and last-known usage, or nil if no
+// session exists or it can't be parsed.
 func loadSession(cwd string) ([]Message, *Usage) {
 	data, err := os.ReadFile(sessionPath(cwd))
 	if err != nil {

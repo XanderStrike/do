@@ -61,7 +61,9 @@ Output goes to stdout with the same styling. The session is saved just like inte
 
 ### Session
 
-Sessions auto-save to `.do-session` in the working directory and resume on next launch. Delete `.do-session` to start fresh.
+Sessions auto-save to the XDG state home (default `~/.local/state/do`, one
+file per working directory) and resume on next launch in that directory. Delete
+the matching file to start fresh.
 
 ## Layout
 
