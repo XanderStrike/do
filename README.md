@@ -49,8 +49,10 @@ do version
 ```
 
 Local dev builds (`go build -o do`) are versioned "dev" and skip self-update —
-re-run the install script for those. Set `DO_NO_UPDATE_CHECK=1` to disable the
-startup check entirely.
+re-run the install script for those. Symlinked installs (e.g. `doit` →
+a source-checkout binary) are also skipped entirely: the symlink target is
+treated as locally managed, so self-update never touches it. Set
+`DO_NO_UPDATE_CHECK=1` to disable the startup check.
 
 ## Configure
 

@@ -90,10 +90,31 @@ func doUpdate() (string, error) {
 	return installUpdate(tag)
 }
 
+// isSymlinkedExecutable reports whether the running binary was invoked via a
+// symlink (e.g. ~/.local/bin/doit -> a source-checkout build). On macOS
+// os.Executable() returns the symlink path itself, so Lstat detects it. A
+// symlinked install is managed by whatever owns the target — like a dev
+// workspace where the user builds from source — so self-update must never
+// touch it.
+func isSymlinkedExecutable() bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	fi, err := os.Lstat(exe)
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeSymlink != 0
+}
+
 // installUpdate downloads the binary for this platform from the given release
 // and atomically replaces the current executable (temp file in the same
 // directory + rename, so a mid-copy failure can't corrupt the install).
 func installUpdate(tag string) (string, error) {
+	if isSymlinkedExecutable() {
+		return "", fmt.Errorf("symlinked install — refusing to replace the symlink target; install canonically (install.sh) to enable self-update")
+	}
 	asset, err := updateAssetName()
 	if err != nil {
 		return "", err
@@ -101,11 +122,6 @@ func installUpdate(tag string) (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("cannot locate current executable: %w", err)
-	}
-	// Resolve symlinks (e.g. a brew-style link) so the rename replaces the
-	// real file, not the symlink.
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = resolved
 	}
 
 	url := fmt.Sprintf("%s/%s/releases/download/%s/%s", updateDL, updateRepo, tag, asset)
@@ -166,7 +182,7 @@ func updateAssetName() (string, error) {
 // build, or already up to date). The check timestamp is written on every
 // completed attempt so a failure doesn't re-trigger on every launch.
 func autoUpdate() (string, error) {
-	if os.Getenv("DO_NO_UPDATE_CHECK") != "" || version == "dev" {
+	if os.Getenv("DO_NO_UPDATE_CHECK") != "" || version == "dev" || isSymlinkedExecutable() {
 		return "", nil
 	}
 	stateFile := updateCheckPath()
@@ -245,6 +261,10 @@ func runUpdateCLI() {
 	if version == "dev" {
 		fmt.Fprintln(os.Stderr, errStyle.Render("error: dev build — re-run the install script instead: curl -fsSL https://git.standke.dev/xanderstrike/do/raw/branch/main/install.sh | sh"))
 		os.Exit(1)
+	}
+	if isSymlinkedExecutable() {
+		fmt.Println(dimStyle.Render("symlinked install — skipping self-update (the symlink target is managed elsewhere)"))
+		return
 	}
 	tag, err := checkForUpdate()
 	if err != nil {

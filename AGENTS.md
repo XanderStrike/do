@@ -20,7 +20,8 @@ go build -o do
 
 `update.go` embeds `version` at build time via `-ldflags "-X main.version=$TAG"`
 (only the release workflow does this; local builds are "dev" and skip
-self-update).
+self-update). Self-update also skips symlinked executables — the symlink target
+(e.g. a source-checkout binary) is treated as locally managed.
 
 Config via `~/.config/do/config.json` (or `$XDG_CONFIG_HOME/do/config.json`) as a
 list of presets, cycled in the TUI with Tab / Shift+Tab:
