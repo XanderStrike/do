@@ -394,6 +394,19 @@ func (m *model) resetSession() {
 }
 
 func (m *model) refreshViewport() {
+	// Follow the bottom only if the user is already there; otherwise keep
+	// their scroll position so streaming updates (thinking deltas, tool
+	// results) don't yank them back down while reading history.
+	m.setViewportContent(m.viewport.AtBottom())
+}
+
+// refreshViewportBottom re-renders and always jumps to the bottom. Used when
+// a new turn starts so the fresh prompt is visible regardless of scroll pos.
+func (m *model) refreshViewportBottom() {
+	m.setViewportContent(true)
+}
+
+func (m *model) setViewportContent(gotoBottom bool) {
 	// Pre-wrap content to the viewport width. The viewport's own rendering
 	// applies lipgloss Width+MaxWidth, which wraps long lines for *height
 	// counting* while truncating them for display — so its scroll math (based
@@ -402,7 +415,9 @@ func (m *model) refreshViewport() {
 	// first makes logical lines == visual lines, keeping the math honest.
 	content := ansi.Wrap(strings.Join(m.blocks, "\n\n"), m.viewport.Width, "")
 	m.viewport.SetContent(content)
-	m.viewport.GotoBottom()
+	if gotoBottom {
+		m.viewport.GotoBottom()
+	}
 }
 
 const inputHeight = 5 // status bar (1) + divider (1) + textarea (3)
@@ -417,7 +432,7 @@ func (m *model) submit(input string) {
 	*m.conv = append(*m.conv, Message{Role: "user", Content: input})
 	saveSession(m.cwd, m.conv, m.usage)
 	m.appendBlock(userStyle.Render("● you") + "\n" + input)
-	m.refreshViewport()
+	m.refreshViewportBottom()
 
 	// Launch the agent turn in a goroutine, streaming progress back via msgs.
 	ctx, cancel := context.WithCancel(context.Background())
