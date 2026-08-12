@@ -95,6 +95,7 @@ type doneMsg struct{}
 type stopMsg struct{ note string } // user pressed Esc to stop generation
 type thinkingDeltaMsg struct{ text string }
 type thinkingEndMsg struct{}
+type updateMsg struct{ text string } // self-update result from the startup check
 
 func initialModel() model {
 	cwd, _ := os.Getwd()
@@ -198,7 +199,19 @@ func loadAgentsContext(cwd string) string {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(textarea.Blink, m.spinner.Tick, tea.SetWindowTitle(windowTitle(m.cwd)))
+	return tea.Batch(textarea.Blink, m.spinner.Tick, tea.SetWindowTitle(windowTitle(m.cwd)), checkUpdateCmd())
+}
+
+// checkUpdateCmd kicks off the (throttled) self-update check on TUI startup.
+// Returns nil when there's nothing to report so the user isn't spammed.
+func checkUpdateCmd() tea.Cmd {
+	return func() tea.Msg {
+		text, _ := autoUpdate()
+		if text == "" {
+			return nil
+		}
+		return updateMsg{text: text}
+	}
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -280,6 +293,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case thinkingEndMsg:
 		m.clearThinking()
+
+	case updateMsg:
+		if msg.text != "" {
+			m.appendBlock(dimStyle.Render(msg.text))
+			m.refreshViewport()
+		}
 
 	case toolStartMsg:
 		m.appendBlock(toolStyle.Render("↳ " + msg.name + " ") + dimStyle.Render(truncateOneLine(msg.args)))
@@ -681,6 +700,9 @@ func main() {
 		out := flag.CommandLine.Output()
 		fmt.Fprintf(out, "Usage: %s [flags] [prompt]\n\n", os.Args[0])
 		fmt.Fprintf(out, "Run an interactive agent, or pass a prompt for non-interactive mode.\n\n")
+		fmt.Fprintf(out, "Subcommands:\n")
+		fmt.Fprintf(out, "  version  print the build version\n")
+		fmt.Fprintf(out, "  update   check for and install the latest release\n\n")
 		fmt.Fprintf(out, "Flags:\n")
 		flag.PrintDefaults()
 		fmt.Fprintf(out, "\nConfig (env overrides the config file):\n")
@@ -697,6 +719,14 @@ func main() {
 
 	args := flag.Args()
 	if len(args) > 0 {
+		switch args[0] {
+		case "version":
+			printVersion()
+			return
+		case "update":
+			runUpdateCLI()
+			return
+		}
 		runCLI(strings.Join(args, " "))
 		return
 	}

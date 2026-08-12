@@ -15,7 +15,12 @@ OpenAI-compatible chat completions endpoint in an agentic loop.
 go build -o do
 ./do                    # interactive TUI
 ./do fix the typo       # CLI mode: single prompt, no TUI
+./do update             # self-update (also checks on TUI launch, max once/24h)
 ```
+
+`update.go` embeds `version` at build time via `-ldflags "-X main.version=$TAG"`
+(only the release workflow does this; local builds are "dev" and skip
+self-update).
 
 Config via `~/.config/do/config.json` (or `$XDG_CONFIG_HOME/do/config.json`) as a
 list of presets, cycled in the TUI with Tab / Shift+Tab:
@@ -51,8 +56,9 @@ The active preset persists to the XDG state home and restores on launch.
 | `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. Loads model presets from `$XDG_CONFIG_HOME/do/config.json`; Tab/Shift+Tab cycles them in the TUI. |
 | `tools.go`| Tool JSON-schema definitions + `runTool` dispatch + `editFile` helper. |
 | `session.go` | Session persistence: saves conversation to the XDG state home, auto-resumes. |
+| `update.go` | Self-update: embedded version, Gitea release check, atomic binary replacement. |
 
-That's the whole codebase — four files, ~1,300 LOC. Keep it minimal.
+That's the whole codebase — five files, ~1,500 LOC. Keep it minimal.
 
 ## Architecture
 

@@ -37,6 +37,21 @@ If you're not on my network and therefore don't have access to git.standke.dev t
 go build -o do
 ```
 
+## Update
+
+`do` self-updates. On TUI launch it checks for a newer release (at most once
+every 24 hours, tracked in `~/.local/state/do/update-check`) and atomically
+replaces the running binary if one exists. You can also trigger it manually:
+
+```sh
+do update
+do version
+```
+
+Local dev builds (`go build -o do`) are versioned "dev" and skip self-update —
+re-run the install script for those. Set `DO_NO_UPDATE_CHECK=1` to disable the
+startup check entirely.
+
 ## Configure
 
 Model config lives in `~/.config/do/config.json` (or `$XDG_CONFIG_HOME/do/config.json`)
