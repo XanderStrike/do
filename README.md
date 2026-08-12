@@ -114,7 +114,7 @@ the matching file to start fresh.
 ## Layout
 
 ```
-┌─ status bar (do - path (branch) - model - token usage)
+┌─ status bar (do v0.9.1 - path (branch) - model - token usage)
 ├─ viewport (conversation: you / assistant / tool calls / results)
 ├─ divider
 └─ textarea input

@@ -545,6 +545,7 @@ func (m model) View() string {
 	default:
 		prefix = dimStyle.Render("do")
 	}
+	prefix += dimStyle.Render(" " + version)
 
 	// Status bar across the top: [do] - path (git-branch) - model
 	rest := " - " + m.cwd
