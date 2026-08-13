@@ -120,9 +120,14 @@ else
     mkdir -p "$CONFIG_DIR"
     cat > "$CONFIG_FILE" <<EOF
 {
-  "base_url": "$(escape_json "$BASE_URL")",
-  "api_key": "$(escape_json "$API_KEY")",
-  "model": "$(escape_json "$MODEL")"
+  "presets": [
+    {
+      "name": "default",
+      "base_url": "$(escape_json "$BASE_URL")",
+      "api_key": "$(escape_json "$API_KEY")",
+      "model": "$(escape_json "$MODEL")"
+    }
+  ]
 }
 EOF
     chmod 600 "$CONFIG_FILE"
