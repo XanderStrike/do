@@ -111,6 +111,16 @@ Sessions auto-save to the XDG state home (default `~/.local/state/do`, one
 file per working directory) and resume on next launch in that directory. Delete
 the matching file to start fresh.
 
+### Slash commands
+
+Type `/` in the TUI to run a local command instead of prompting the model:
+
+- `/compact` — keeps the most recent turns that fit within a token budget
+  verbatim and replaces everything older with a structured LLM-generated
+  summary (goal, progress, decisions, next steps, files touched), so long
+  sessions stay workable. Loose, rudimentary take on pi's compaction.
+- `/help` — list available commands.
+
 ## Layout
 
 ```

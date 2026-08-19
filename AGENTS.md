@@ -57,9 +57,10 @@ The active preset persists to the XDG state home and restores on launch.
 | `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. Loads model presets from `$XDG_CONFIG_HOME/do/config.json`; Tab/Shift+Tab cycles them in the TUI. |
 | `tools.go`| Tool JSON-schema definitions + `runTool` dispatch + `editFile` helper. |
 | `session.go` | Session persistence: saves conversation to the XDG state home, auto-resumes. |
+| `compact.go` | `/compact` slash command: keeps the recent tail within a token budget, summarizes the older history with a no-tools LLM call (inspired by pi's compaction.ts, but rudimentary). |
 | `update.go` | Self-update: embedded version, Gitea release check, atomic binary replacement. |
 
-That's the whole codebase — five files, ~1,500 LOC. Keep it minimal.
+That's the whole codebase — six files, ~1,700 LOC. Keep it minimal.
 
 ## Architecture
 
@@ -115,6 +116,7 @@ That's the whole codebase — five files, ~1,500 LOC. Keep it minimal.
 
 - Fix bugs (check the gotchas above).
 - Add a tool (new entry in `tools()`, new case in `runTool`).
+- Add a `/` command (dispatch in `runCommand` in main.go; keep the logic in its own file, like `compact.go`).
 - Tweak the reasoning marquee / thinking display (touches `main.go` and `llm.go`).
 - Add tests (currently none).
 - Adjust the system prompt in `systemPrompt()` in main.go.

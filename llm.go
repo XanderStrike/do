@@ -62,7 +62,7 @@ type streamChunk struct {
 			Content          string `json:"content"`
 			Reasoning        string `json:"reasoning"`
 			ReasoningContent string `json:"reasoning_content"`
-			ToolCalls []struct {
+			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id,omitempty"`
 				Type     string `json:"type,omitempty"`
@@ -239,17 +239,27 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// CompleteStream sends the conversation as a streaming request and returns
-// the fully assembled assistant message (content + tool calls) and token
-// usage. onReasoning is called with each reasoning/reasoning_content delta
-// as it arrives (may be nil). Content is accumulated silently and returned
-// at the end — only reasoning tokens are surfaced mid-stream, for the
-// thinking marquee.
+// CompleteStream sends the conversation as a streaming request with tool
+// definitions and returns the fully assembled assistant message (content +
+// tool calls) and token usage. onReasoning is called with each
+// reasoning/reasoning_content delta as it arrives (may be nil). Content is
+// accumulated silently and returned at the end — only reasoning tokens are
+// surfaced mid-stream, for the thinking marquee.
 func (c *LLMClient) CompleteStream(ctx context.Context, messages []Message, onReasoning func(string)) (Message, *Usage, error) {
+	return c.complete(ctx, messages, tools(), onReasoning)
+}
+
+// CompletePlain is CompleteStream without tool definitions, so the model
+// can't call tools — used for one-off prompts like /compact summaries.
+func (c *LLMClient) CompletePlain(ctx context.Context, messages []Message, onReasoning func(string)) (Message, *Usage, error) {
+	return c.complete(ctx, messages, nil, onReasoning)
+}
+
+func (c *LLMClient) complete(ctx context.Context, messages []Message, tools []Tool, onReasoning func(string)) (Message, *Usage, error) {
 	body, err := json.Marshal(completionRequest{
 		Model:    c.Model,
 		Messages: messages,
-		Tools:    tools(),
+		Tools:    tools,
 		Stream:   true,
 		StreamOptions: struct {
 			IncludeUsage bool `json:"include_usage"`

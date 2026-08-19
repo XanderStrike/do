@@ -43,22 +43,22 @@ var (
 var ephemeral bool
 
 type model struct {
-	llm       *LLMClient
-	cwd       string
-	conv      *[]Message // conversation history (shared with agent goroutine via pointer)
-	usage     *Usage     // last-known token usage from the API
-	blocks    []string   // rendered conversation lines for the viewport
-	viewport  viewport.Model
-	ta        textarea.Model
-	spinner   spinner.Model
-	busy      bool
-	steering  []string   // queued user messages to inject when the current turn ends
-	width     int
-	height    int
-	err       string
-	cancel    context.CancelFunc // cancel the current agent turn (nil if idle)
-	thinking  bool   // marquee visible (model emitting reasoning tokens)
-	thinkBuf  string // accumulated reasoning text (display only, not persisted)
+	llm      *LLMClient
+	cwd      string
+	conv     *[]Message // conversation history (shared with agent goroutine via pointer)
+	usage    *Usage     // last-known token usage from the API
+	blocks   []string   // rendered conversation lines for the viewport
+	viewport viewport.Model
+	ta       textarea.Model
+	spinner  spinner.Model
+	busy     bool
+	steering []string // queued user messages to inject when the current turn ends
+	width    int
+	height   int
+	err      string
+	cancel   context.CancelFunc // cancel the current agent turn (nil if idle)
+	thinking bool               // marquee visible (model emitting reasoning tokens)
+	thinkBuf string             // accumulated reasoning text (display only, not persisted)
 }
 
 // mdRenderer renders assistant markdown to ANSI. Word wrap is disabled here
@@ -104,7 +104,7 @@ func initialModel() model {
 	vp.SetContent("")
 
 	ta := textarea.New()
-	ta.Placeholder = "Ask me to build something... (Enter to send, Tab to switch model, Esc to stop/quit, Ctrl+L to clear session, Ctrl+C to force quit)"
+	ta.Placeholder = "Ask me to build something... (Enter to send, Tab to switch model, Esc to stop/quit, Ctrl+L to clear session, Ctrl+C to force quit, /help for commands)"
 	ta.Focus()
 	ta.CharLimit = 0
 	ta.ShowLineNumbers = false
@@ -255,6 +255,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.ta.Value() != "" {
 				input := strings.TrimSpace(m.ta.Value())
 				m.ta.Reset()
+				if strings.HasPrefix(input, "/") {
+					if m.busy {
+						m.appendBlock(dimStyle.Render("busy — command ignored"))
+						m.refreshViewport()
+					} else {
+						m.runCommand(input)
+					}
+					return m, nil
+				}
 				if m.busy {
 					// Queue as steering and interrupt the current generation
 					// so the correction is injected immediately.
@@ -301,7 +310,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case toolStartMsg:
-		m.appendBlock(toolStyle.Render("↳ " + msg.name + " ") + dimStyle.Render(truncateOneLine(msg.args)))
+		m.appendBlock(toolStyle.Render("↳ "+msg.name+" ") + dimStyle.Render(truncateOneLine(msg.args)))
 		m.refreshViewport()
 
 	case toolResultMsg:
@@ -313,6 +322,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.appendBlock(errStyle.Render("error: " + msg.err.Error()))
 		m.refreshViewport()
 		m.idle()
+		m.flushSteering()
+
+	case compactDoneMsg:
+		m.idle()
+		m.err = ""
+		*m.conv = msg.conv
+		m.usage = msg.usage
+		saveSession(m.cwd, m.conv, m.usage)
+		// Rebuild the transcript from the new history: the summary message
+		// replaces the compacted blocks, recent turns re-render as-is.
+		m.blocks = nil
+		for _, mm := range (*m.conv)[1:] {
+			m.blocks = append(m.blocks, renderHistoryBlock(mm))
+		}
+		m.appendBlock(dimStyle.Render(fmt.Sprintf(
+			"↳ compacted: %d messages → summary (≈%s → ≈%s tokens)",
+			msg.summarized, comma(msg.tokensBefore), comma(msg.tokensAfter))))
+		m.refreshViewportBottom()
 		m.flushSteering()
 
 	case doneMsg:
@@ -398,6 +425,40 @@ func (m *model) cyclePreset(delta int) {
 	}
 	m.appendBlock(dimStyle.Render("↻ " + m.llm.ModelLabel()))
 	m.refreshViewport()
+}
+
+// runCommand dispatches "/" slash commands typed in the textarea. They never
+// reach the LLM; unknown commands show an error, /help lists them.
+func (m *model) runCommand(input string) {
+	fields := strings.Fields(input)
+	cmd := fields[0]
+	switch cmd {
+	case "/compact":
+		m.runCompact()
+	case "/help":
+		m.appendBlock(userStyle.Render("● you") + "\n" + input)
+		m.appendBlock(dimStyle.Render(`commands:
+  /compact  summarize older conversation, keep recent turns verbatim
+  /help     show this help`))
+		m.refreshViewportBottom()
+	default:
+		m.appendBlock(userStyle.Render("● you") + "\n" + input)
+		m.appendBlock(errStyle.Render("unknown command " + cmd + " — try /help"))
+		m.refreshViewportBottom()
+	}
+}
+
+// runCompact starts a compaction turn: busy + goroutine, like submit. The
+// goroutine rebuilds the conversation and sends compactDoneMsg.
+func (m *model) runCompact() {
+	m.busy = true
+	m.err = ""
+	m.appendBlock(userStyle.Render("● you") + "\n/compact")
+	m.refreshViewportBottom()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	go runCompact(func(msg any) { prog.Send(msg) }, m.llm, m.conv, ctx)
 }
 
 // resetSession deletes the persisted session file in the XDG state home and
@@ -679,6 +740,10 @@ func truncateLines(s string, n int) string {
 func renderHistoryBlock(msg Message) string {
 	switch msg.Role {
 	case "user":
+		if strings.HasPrefix(msg.Content, compactMarker) {
+			body := strings.TrimPrefix(msg.Content, compactMarker)
+			return dimStyle.Render("↳ compacted") + "\n" + resultStyle.Render(strings.TrimSpace(body))
+		}
 		return userStyle.Render("● you") + "\n" + msg.Content
 	case "assistant":
 		s := assistantStyle.Render("● assistant")
