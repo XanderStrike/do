@@ -236,6 +236,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.Type {
 		case tea.KeyCtrlC:
 			return m, tea.Quit
+		case tea.KeyCtrlZ: // raw mode eats the kernel's ^Z, suspend manually
+			return m, tea.Suspend
 		case tea.KeyUp:
 			if msg.Alt { // plain arrows fall through to the textarea
 				m.rewindUp() // no-ops while busy
