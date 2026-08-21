@@ -57,6 +57,7 @@ The active preset persists to the XDG state home and restores on launch.
 | `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. Loads model presets from `$XDG_CONFIG_HOME/do/config.json`; Tab/Shift+Tab cycles them in the TUI. |
 | `tools.go`| Tool JSON-schema definitions + `runTool` dispatch + `editFile` helper. |
 | `session.go` | Session persistence: saves conversation to the XDG state home, auto-resumes. |
+| `rewind.go` | Rewind: opt+↑/↓ step back/forward between user messages; edit in the textarea, Enter resubmits and discards the tail, Esc cancels. |
 | `compact.go` | `/compact` slash command: keeps the recent tail within a token budget, summarizes the older history with a no-tools LLM call (inspired by pi's compaction.ts, but rudimentary). |
 | `update.go` | Self-update: embedded version, Gitea release check, atomic binary replacement. |
 

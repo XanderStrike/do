@@ -121,6 +121,18 @@ Type `/` in the TUI to run a local command instead of prompting the model:
   sessions stay workable. Loose, rudimentary take on pi's compaction.
 - `/help` — list available commands.
 
+### Rewind
+
+While idle, **Option+↑** steps back to earlier user messages: the transcript
+cuts at that point and the message loads into the input for editing. **Enter**
+resends it — everything after that point is discarded — while **Option+↓**
+steps forward again (past the newest turn, or **Esc**, cancels and restores
+everything untouched). Handy for re-rolling a turn that went sideways.
+
+macOS terminals need Option as Alt: Terminal.app → "Use Option as Meta Key",
+iTerm2 → Left Option = "Esc+".
+
+
 ## Layout
 
 ```

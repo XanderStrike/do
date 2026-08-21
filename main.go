@@ -59,6 +59,12 @@ type model struct {
 	cancel   context.CancelFunc // cancel the current agent turn (nil if idle)
 	thinking bool               // marquee visible (model emitting reasoning tokens)
 	thinkBuf string             // accumulated reasoning text (display only, not persisted)
+
+	// Rewind state (see rewind.go): while rewinding >= 0 the transcript is
+	// rendered up to the selected user message and the textarea holds its
+	// text for editing. Enter resubmits, Esc/opt+down past the end cancels.
+	rewinding   int    // index into conv of the selected user message, -1 when off
+	rewindSaved string // textarea content to restore on cancel
 }
 
 // mdRenderer renders assistant markdown to ANSI. Word wrap is disabled here
@@ -115,16 +121,18 @@ func initialModel() model {
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 
+	llm := newLLMClient()
 	msgs := []Message{{Role: "system", Content: systemPrompt(cwd, loadAgentsContext(cwd))}}
 
 	m := model{
-		llm:      newLLMClient(),
-		cwd:      cwd,
-		conv:     &msgs,
-		viewport: vp,
-		ta:       ta,
-		spinner:  sp,
-		blocks:   []string{},
+		llm:       llm,
+		cwd:       cwd,
+		conv:      &msgs,
+		viewport:  vp,
+		ta:        ta,
+		spinner:   sp,
+		blocks:    []string{},
+		rewinding: -1,
 	}
 
 	// Resume session from the XDG state home (unless --ephemeral).
@@ -228,8 +236,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.Type {
 		case tea.KeyCtrlC:
 			return m, tea.Quit
+		case tea.KeyUp:
+			if msg.Alt { // plain arrows fall through to the textarea
+				m.rewindUp() // no-ops while busy
+				return m, nil
+			}
+		case tea.KeyDown:
+			if msg.Alt {
+				m.rewindDown()
+				return m, nil
+			}
 		case tea.KeyCtrlL:
 			if !m.busy {
+				m.rewindCancel()
 				m.resetSession()
 			}
 			return m, nil
@@ -244,6 +263,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case tea.KeyEsc:
+			if m.rewinding >= 0 {
+				m.rewindCancel()
+				return m, nil
+			}
 			if m.busy {
 				if m.cancel != nil {
 					m.cancel()
@@ -252,6 +275,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, tea.Quit
 		case tea.KeyEnter:
+			if m.rewinding >= 0 {
+				if text := strings.TrimSpace(m.ta.Value()); text != "" {
+					m.ta.Reset()
+					m.rewindSubmit(text)
+				}
+				return m, nil
+			}
 			if m.ta.Value() != "" {
 				input := strings.TrimSpace(m.ta.Value())
 				m.ta.Reset()
@@ -621,6 +651,7 @@ func (m model) View() string {
 	if len(m.steering) > 0 {
 		rest += steerStyle.Render(fmt.Sprintf(" - %d queued", len(m.steering)))
 	}
+	rest += m.rewindLabel()
 
 	var b strings.Builder
 	b.WriteString(lipgloss.NewStyle().Width(m.width).Render(prefix + dimStyle.Render(rest)))
