@@ -21,7 +21,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           mkdir -p dist
-          for target in "linux arm64" "linux amd64" "darwin arm64" "darwin amd64" "linux arm 7"; do
+          for target in "linux arm64" "linux amd64" "linux riscv64" "linux loong64" "darwin arm64" "darwin amd64" "linux arm 7" "linux arm 6"; do
             set -- $target
             GOOS=$1 GOARCH=$2 GOARM=${3:-} CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${TAG}" -o "dist/do-$1-$2${3:+-v$3}" .
             echo "Built dist/do-$1-$2${3:+-v$3}"
