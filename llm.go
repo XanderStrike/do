@@ -278,6 +278,9 @@ func (c *LLMClient) complete(ctx context.Context, messages []Message, tools []To
 	if c.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
+	// App attribution headers (used by OpenRouter, ignored elsewhere).
+	req.Header.Set("HTTP-Referer", "https://github.com/xanderstrike/do")
+	req.Header.Set("X-OpenRouter-Title", "do")
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
