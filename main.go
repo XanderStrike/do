@@ -567,6 +567,10 @@ func runAgent(send func(any), llm *LLMClient, conv *[]Message, cwd string, ctx c
 	var usage *Usage
 	defer func() { saveSession(cwd, conv, usage) }()
 	for i := 0; i < maxTurns; i++ {
+		// Re-read AGENTS.md files each turn so edits mid-session take effect.
+		if ac := loadAgentsContext(cwd); ac != "" {
+			(*conv)[0] = Message{Role: "system", Content: systemPrompt(cwd, ac)}
+		}
 		resp, u, err := llm.CompleteStream(ctx, *conv, func(reasoning string) {
 			send(thinkingDeltaMsg{text: reasoning})
 		})
