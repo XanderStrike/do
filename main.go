@@ -173,8 +173,9 @@ Your model/provider is configured in ~/.config/do/config.json (or $XDG_CONFIG_HO
 }
 
 // loadAgentsContext reads AGENTS.md files from cwd up to the filesystem root
-// and concatenates them root-first so the nearest (cwd) file is last (most
-// specific). Returns an empty string if none are found.
+// plus ~/AGENTS.md even when cwd is outside the home tree, and concatenates
+// them root-first so the nearest (cwd) file is last (most specific). Returns
+// an empty string if none are found.
 func loadAgentsContext(cwd string) string {
 	var paths []string
 	dir := cwd
@@ -185,6 +186,21 @@ func loadAgentsContext(cwd string) string {
 			break
 		}
 		dir = parent
+	}
+	// Always include ~/AGENTS.md; appended only when the walk didn't already
+	// pass through home, so it lands first (least specific) after reversing.
+	if home, err := os.UserHomeDir(); err == nil {
+		p := filepath.Join(home, "AGENTS.md")
+		found := false
+		for _, q := range paths {
+			if q == p {
+				found = true
+				break
+			}
+		}
+		if !found {
+			paths = append(paths, p)
+		}
 	}
 
 	var parts []string
