@@ -136,8 +136,13 @@ iTerm2 → Left Option = "Esc+".
 ## Layout
 
 ```
-┌─ status bar (do v0.9.1 - path (branch) - model - token usage)
+┌─ status bar (do v0.9.1 - path (branch) - model - session cost & tokens)
 ├─ viewport (conversation: you / assistant / tool calls / results)
 ├─ divider
 └─ textarea input
 ```
+
+The status bar shows running session totals: cost (when the provider reports
+it — OpenRouter returns `usage.cost` per request; others only give token
+counts) plus summed ↑prompt/↓completion tokens, persisted across session
+resumes.

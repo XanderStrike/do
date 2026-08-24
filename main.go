@@ -47,6 +47,7 @@ type model struct {
 	cwd      string
 	conv     *[]Message // conversation history (shared with agent goroutine via pointer)
 	usage    *Usage     // last-known token usage from the API
+	total    *Usage     // session-wide totals: tokens + cost summed across all requests
 	blocks   []string   // rendered conversation lines for the viewport
 	viewport viewport.Model
 	ta       textarea.Model
@@ -137,9 +138,10 @@ func initialModel() model {
 
 	// Resume session from the XDG state home (unless --ephemeral).
 	if !ephemeral {
-		if prior, usage := loadSession(cwd); len(prior) > 0 {
+		if prior, usage, total := loadSession(cwd); len(prior) > 0 {
 			msgs = append(msgs, prior...)
 			m.usage = usage
+			m.total = total
 			for _, msg := range prior {
 				m.blocks = append(m.blocks, renderHistoryBlock(msg))
 			}
@@ -339,6 +341,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case usageMsg:
 		m.usage = msg.usage
+		m.total = addUsage(m.total, msg.usage)
 
 	case thinkingDeltaMsg:
 		if !m.thinking {
@@ -370,6 +373,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.appendBlock(errStyle.Render("error: " + msg.err.Error()))
 		m.refreshViewport()
 		m.idle()
+		m.save()
 		m.flushSteering()
 
 	case compactDoneMsg:
@@ -377,7 +381,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = ""
 		*m.conv = msg.conv
 		m.usage = msg.usage
-		saveSession(m.cwd, m.conv, m.usage)
+		m.total = addUsage(m.total, msg.usage)
+		m.save()
 		// Rebuild the transcript from the new history: the summary message
 		// replaces the compacted blocks, recent turns re-render as-is.
 		m.blocks = nil
@@ -393,6 +398,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case doneMsg:
 		m.idle()
 		m.err = ""
+		m.save()
 		m.flushSteering()
 	case stopMsg:
 		if msg.note != "" {
@@ -401,6 +407,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.idle()
 		m.err = ""
+		m.save()
 		m.flushSteering()
 	}
 
@@ -449,6 +456,12 @@ func (m *model) idle() {
 	m.busy = false
 	m.cancel = nil
 	m.clearThinking()
+}
+
+// save persists the current conversation, last usage, and session totals.
+// Called at turn end (done/stop/err) and on submit.
+func (m *model) save() {
+	saveSession(m.cwd, m.conv, m.usage, m.total)
 }
 
 // flushSteering submits the first queued steering message as a new turn, if
@@ -516,6 +529,7 @@ func (m *model) resetSession() {
 	os.Remove(sessionPath(m.cwd))
 	*m.conv = (*m.conv)[:1]
 	m.usage = nil
+	m.total = nil
 	m.blocks = nil
 	m.steering = nil
 	m.refreshViewport()
@@ -558,7 +572,7 @@ func (m *model) submit(input string) {
 	m.busy = true
 	m.err = ""
 	*m.conv = append(*m.conv, Message{Role: "user", Content: input})
-	saveSession(m.cwd, m.conv, m.usage)
+	m.save()
 	m.appendBlock(userStyle.Render("● you") + "\n" + input)
 	m.refreshViewportBottom()
 
@@ -576,12 +590,11 @@ const maxResultLines = 10 // cap tool result display in the viewport
 // runAgent loops: ask the LLM, execute any tool calls, repeat until the LLM
 // replies with plain text and no tool calls. Caps at maxTurns iterations.
 // Runs on a goroutine; safe because the `busy` flag serializes turns (the
-// TUI won't submit another while one is in flight). The session is saved
-// once on exit via defer — mid-turn state isn't worth persisting since a
-// half-executed tool loop can't be resumed anyway (trimForResume drops it).
+// TUI won't submit another while one is in flight). The session is saved by
+// the TUI when the turn ends (doneMsg/stopMsg/errMsg handlers) — mid-turn
+// state isn't worth persisting since a half-executed tool loop can't be
+// resumed anyway (trimForResume drops it).
 func runAgent(send func(any), llm *LLMClient, conv *[]Message, cwd string, ctx context.Context) {
-	var usage *Usage
-	defer func() { saveSession(cwd, conv, usage) }()
 	for i := 0; i < maxTurns; i++ {
 		// Re-read AGENTS.md files each turn so edits mid-session take effect.
 		if ac := loadAgentsContext(cwd); ac != "" {
@@ -600,9 +613,8 @@ func runAgent(send func(any), llm *LLMClient, conv *[]Message, cwd string, ctx c
 			return
 		}
 		send(thinkingEndMsg{})
-		usage = u
-		if usage != nil {
-			send(usageMsg{usage: usage})
+		if u != nil {
+			send(usageMsg{usage: u})
 		}
 		*conv = append(*conv, resp)
 
@@ -666,9 +678,13 @@ func (m model) View() string {
 		rest += " (" + br + ")"
 	}
 	rest += " - " + m.llm.ModelLabel()
-	if m.usage != nil {
-		rest += fmt.Sprintf(" - %s↑ %s↓ tok",
-			comma(m.usage.PromptTokens), comma(m.usage.CompletionTokens))
+	if m.total != nil {
+		s := ""
+		if m.total.Cost > 0 {
+			s = formatCost(m.total.Cost) + " · "
+		}
+		rest += fmt.Sprintf(" - %s%s↑ %s↓ tok",
+			s, comma(m.total.PromptTokens), comma(m.total.CompletionTokens))
 	}
 	if len(m.steering) > 0 {
 		rest += steerStyle.Render(fmt.Sprintf(" - %d queued", len(m.steering)))
@@ -746,6 +762,16 @@ func indent(s string) string {
 		lines[i] = "  " + l
 	}
 	return strings.Join(lines, "\n")
+}
+
+// comma formats an integer with comma separators (e.g. 21970 → "21,970").
+// formatCost renders a USD amount compactly: two decimals for >= $0.01
+// (cents), four for sub-cent amounts so small bills stay legible.
+func formatCost(c float64) string {
+	if c >= 0.01 {
+		return fmt.Sprintf("$%.2f", c)
+	}
+	return fmt.Sprintf("$%.4f", c)
 }
 
 // comma formats an integer with comma separators (e.g. 21970 → "21,970").
@@ -863,16 +889,17 @@ func runCLI(prompt string) {
 	cwd, _ := os.Getwd()
 	llm := newLLMClient()
 	msgs := []Message{{Role: "system", Content: systemPrompt(cwd, loadAgentsContext(cwd))}}
+	var totalUsage *Usage // session-wide totals (tokens + cost)
 
 	if !ephemeral {
-		if prior, usage := loadSession(cwd); len(prior) > 0 {
+		if prior, _, total := loadSession(cwd); len(prior) > 0 {
 			msgs = append(msgs, prior...)
-			_ = usage
+			totalUsage = total
 		}
 	}
 
 	msgs = append(msgs, Message{Role: "user", Content: prompt})
-	saveSession(cwd, &msgs, nil)
+	saveSession(cwd, &msgs, nil, totalUsage)
 
 	fmt.Println(dimStyle.Render("using model " + llm.Model))
 
@@ -892,6 +919,7 @@ func runCLI(prompt string) {
 			fmt.Println()
 		case usageMsg:
 			usage = v.usage
+			totalUsage = addUsage(totalUsage, v.usage)
 		case errMsg:
 			fmt.Fprintln(os.Stderr, errStyle.Render("error: "+v.err.Error()))
 		case doneMsg, stopMsg:
@@ -910,8 +938,16 @@ func runCLI(prompt string) {
 
 	runAgent(send, llm, &msgs, cwd, ctx)
 
-	if usage != nil {
+	if !ephemeral {
+		saveSession(cwd, &msgs, usage, totalUsage)
+	}
+
+	if totalUsage != nil {
+		s := ""
+		if totalUsage.Cost > 0 {
+			s = formatCost(totalUsage.Cost) + " · "
+		}
 		fmt.Fprintln(os.Stderr, dimStyle.Render(fmt.Sprintf(
-			"%s↑ %s↓ tok", comma(usage.PromptTokens), comma(usage.CompletionTokens))))
+			"%s%s↑ %s↓ tok", s, comma(totalUsage.PromptTokens), comma(totalUsage.CompletionTokens))))
 	}
 }

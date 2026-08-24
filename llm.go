@@ -39,9 +39,26 @@ type ToolCall struct {
 }
 
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	TotalTokens      int     `json:"total_tokens"`
+	Cost             float64 `json:"cost,omitempty"` // USD, when the provider reports it (e.g. OpenRouter)
+}
+
+// addUsage sums b into a (nil-safe) and returns the accumulator. Used to
+// build session-wide token and cost totals from per-request usage.
+func addUsage(a, b *Usage) *Usage {
+	if b == nil {
+		return a
+	}
+	if a == nil {
+		a = &Usage{}
+	}
+	a.PromptTokens += b.PromptTokens
+	a.CompletionTokens += b.CompletionTokens
+	a.TotalTokens += b.TotalTokens
+	a.Cost += b.Cost
+	return a
 }
 
 type completionRequest struct {

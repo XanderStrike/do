@@ -12,10 +12,12 @@ import (
 )
 
 // sessionData is the persisted session format: conversation messages (sans
-// system prompt) plus the last-known token usage from the API.
+// system prompt), the last-known token usage from the API, and session-wide
+// totals (tokens + cost summed across all requests).
 type sessionData struct {
 	Messages []Message `json:"messages"`
 	Usage    *Usage    `json:"usage,omitempty"`
+	Total    *Usage    `json:"total,omitempty"`
 }
 
 // stateDir returns the do state directory under the XDG state home, honoring
@@ -41,11 +43,11 @@ func sessionPath(cwd string) string {
 	return filepath.Join(stateDir(), name)
 }
 
-// saveSession writes the conversation (excluding the system prompt at index 0)
-// and the last-known usage to the per-directory session file in the XDG state
-// home. Silently ignores errors — best-effort. No-op when ephemeral mode is
-// active.
-func saveSession(cwd string, conv *[]Message, usage *Usage) {
+// saveSession writes the conversation (excluding the system prompt at index 0),
+// the last-known usage, and the session-wide totals to the per-directory
+// session file in the XDG state home. Silently ignores errors — best-effort.
+// No-op when ephemeral mode is active.
+func saveSession(cwd string, conv *[]Message, usage, total *Usage) {
 	if ephemeral {
 		return
 	}
@@ -55,6 +57,7 @@ func saveSession(cwd string, conv *[]Message, usage *Usage) {
 	data, err := json.Marshal(sessionData{
 		Messages: (*conv)[1:],
 		Usage:    usage,
+		Total:    total,
 	})
 	if err != nil {
 		return
@@ -73,18 +76,18 @@ func saveSession(cwd string, conv *[]Message, usage *Usage) {
 }
 
 // loadSession reads the per-directory session file from the XDG state home.
-// Returns messages (without system prompt) and last-known usage, or nil if no
-// session exists or it can't be parsed.
-func loadSession(cwd string) ([]Message, *Usage) {
+// Returns messages (without system prompt), last-known usage, and session-wide
+// totals, or nil if no session exists or it can't be parsed.
+func loadSession(cwd string) ([]Message, *Usage, *Usage) {
 	data, err := os.ReadFile(sessionPath(cwd))
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var sd sessionData
 	if err := json.Unmarshal(data, &sd); err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return trimForResume(sd.Messages), sd.Usage
+	return trimForResume(sd.Messages), sd.Usage, sd.Total
 }
 
 // trimForResume drops trailing messages that would leave the conversation in
