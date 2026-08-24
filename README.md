@@ -136,13 +136,21 @@ iTerm2 → Left Option = "Esc+".
 ## Layout
 
 ```
-┌─ status bar (do v0.9.1 - path (branch) - model - session cost & tokens)
+┌─ status bar (do v0.9.1 - path (branch) - model - cost · ctx)
 ├─ viewport (conversation: you / assistant / tool calls / results)
 ├─ divider
 └─ textarea input
 ```
 
-The status bar shows running session totals: cost (when the provider reports
-it — OpenRouter returns `usage.cost` per request; others only give token
-counts) plus summed ↑prompt/↓completion tokens, persisted across session
-resumes.
+The status bar shows two metrics with different meanings:
+
+- **cost** — cumulative dollars spent across all requests this session
+  (OpenRouter reports `usage.cost` per request; others don't, so it's absent
+  there). Summing is correct here: each request's cost adds to the bill.
+- **ctx** — estimated tokens of the *current conversation*, i.e. roughly what
+  the next request will send. This is the number that tells you how full the
+  model's context window is. (The session-summed token count would
+  double-count the same history on every turn, since each request resends it.)
+
+The context estimate uses the same conservative chars/4 heuristic as
+`/compact` and persists across session resumes.

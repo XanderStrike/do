@@ -146,7 +146,9 @@ func (m *model) rewindSubmit(text string) {
 	}
 	*m.conv = (*m.conv)[:m.rewinding]
 	m.rewinding = -1
-	m.usage = nil // stale token counts from the discarded tail
+	// Note: session cost totals are kept — spent dollars stay spent, even
+	// though the discarded tail's tokens no longer count toward the ctx
+	// estimate (which is derived from the conversation on each render).
 	// Drop the rewind banner: rebuild from the truncated history before
 	// submit appends the new "● you" block.
 	m.rebuildTranscript()

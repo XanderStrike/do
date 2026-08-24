@@ -46,8 +46,7 @@ type model struct {
 	llm      *LLMClient
 	cwd      string
 	conv     *[]Message // conversation history (shared with agent goroutine via pointer)
-	usage    *Usage     // last-known token usage from the API
-	total    *Usage     // session-wide totals: tokens + cost summed across all requests
+	total    *Usage     // session-wide totals: cost summed across all requests (persisted)
 	blocks   []string   // rendered conversation lines for the viewport
 	viewport viewport.Model
 	ta       textarea.Model
@@ -138,9 +137,8 @@ func initialModel() model {
 
 	// Resume session from the XDG state home (unless --ephemeral).
 	if !ephemeral {
-		if prior, usage, total := loadSession(cwd); len(prior) > 0 {
+		if prior, total := loadSession(cwd); len(prior) > 0 {
 			msgs = append(msgs, prior...)
-			m.usage = usage
 			m.total = total
 			for _, msg := range prior {
 				m.blocks = append(m.blocks, renderHistoryBlock(msg))
@@ -340,7 +338,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshViewport()
 
 	case usageMsg:
-		m.usage = msg.usage
 		m.total = addUsage(m.total, msg.usage)
 
 	case thinkingDeltaMsg:
@@ -380,7 +377,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.idle()
 		m.err = ""
 		*m.conv = msg.conv
-		m.usage = msg.usage
 		m.total = addUsage(m.total, msg.usage)
 		m.save()
 		// Rebuild the transcript from the new history: the summary message
@@ -458,10 +454,10 @@ func (m *model) idle() {
 	m.clearThinking()
 }
 
-// save persists the current conversation, last usage, and session totals.
-// Called at turn end (done/stop/err) and on submit.
+// save persists the current conversation and session totals. Called at turn
+// end (done/stop/err) and on submit.
 func (m *model) save() {
-	saveSession(m.cwd, m.conv, m.usage, m.total)
+	saveSession(m.cwd, m.conv, m.total)
 }
 
 // flushSteering submits the first queued steering message as a new turn, if
@@ -528,7 +524,6 @@ func (m *model) runCompact() {
 func (m *model) resetSession() {
 	os.Remove(sessionPath(m.cwd))
 	*m.conv = (*m.conv)[:1]
-	m.usage = nil
 	m.total = nil
 	m.blocks = nil
 	m.steering = nil
@@ -678,13 +673,17 @@ func (m model) View() string {
 		rest += " (" + br + ")"
 	}
 	rest += " - " + m.llm.ModelLabel()
-	if m.total != nil {
-		s := ""
-		if m.total.Cost > 0 {
-			s = formatCost(m.total.Cost) + " · "
-		}
-		rest += fmt.Sprintf(" - %s%s↑ %s↓ tok",
-			s, comma(m.total.PromptTokens), comma(m.total.CompletionTokens))
+	if m.total != nil && m.total.Cost > 0 {
+		// Cumulative cost is a genuine session sum: each request's cost adds
+		// to what's been spent, so summing is correct here (unlike tokens).
+		rest += " - " + formatCost(m.total.Cost)
+	}
+	if len(*m.conv) > 1 {
+		// Estimated size of the context sent on the next request (current
+		// conversation). This — not the session-total token count — is what
+		// matters for how close you are to the model's context-window limit,
+		// since the session total double-counts the same history every turn.
+		rest += fmt.Sprintf(" - %s ctx", comma(estimateConvTokens(*m.conv)))
 	}
 	if len(m.steering) > 0 {
 		rest += steerStyle.Render(fmt.Sprintf(" - %d queued", len(m.steering)))
@@ -892,18 +891,17 @@ func runCLI(prompt string) {
 	var totalUsage *Usage // session-wide totals (tokens + cost)
 
 	if !ephemeral {
-		if prior, _, total := loadSession(cwd); len(prior) > 0 {
+		if prior, total := loadSession(cwd); len(prior) > 0 {
 			msgs = append(msgs, prior...)
 			totalUsage = total
 		}
 	}
 
 	msgs = append(msgs, Message{Role: "user", Content: prompt})
-	saveSession(cwd, &msgs, nil, totalUsage)
+	saveSession(cwd, &msgs, totalUsage)
 
 	fmt.Println(dimStyle.Render("using model " + llm.Model))
 
-	var usage *Usage
 	send := func(msg any) {
 		switch v := msg.(type) {
 		case assistantMsg:
@@ -918,7 +916,6 @@ func runCLI(prompt string) {
 			fmt.Println(resultStyle.Render(indent(truncateLines(v.result, maxResultLines))))
 			fmt.Println()
 		case usageMsg:
-			usage = v.usage
 			totalUsage = addUsage(totalUsage, v.usage)
 		case errMsg:
 			fmt.Fprintln(os.Stderr, errStyle.Render("error: "+v.err.Error()))
@@ -939,15 +936,15 @@ func runCLI(prompt string) {
 	runAgent(send, llm, &msgs, cwd, ctx)
 
 	if !ephemeral {
-		saveSession(cwd, &msgs, usage, totalUsage)
+		saveSession(cwd, &msgs, totalUsage)
 	}
 
-	if totalUsage != nil {
-		s := ""
-		if totalUsage.Cost > 0 {
-			s = formatCost(totalUsage.Cost) + " · "
-		}
-		fmt.Fprintln(os.Stderr, dimStyle.Render(fmt.Sprintf(
-			"%s%s↑ %s↓ tok", s, comma(totalUsage.PromptTokens), comma(totalUsage.CompletionTokens))))
+	// Session cost is a cumulative sum (billing metric); the context estimate
+	// is the current conversation size — what fills the model's window.
+	var parts []string
+	if totalUsage != nil && totalUsage.Cost > 0 {
+		parts = append(parts, formatCost(totalUsage.Cost))
 	}
+	parts = append(parts, fmt.Sprintf("%s ctx", comma(estimateConvTokens(msgs))))
+	fmt.Fprintln(os.Stderr, dimStyle.Render(strings.Join(parts, " · ")))
 }
