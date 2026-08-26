@@ -552,10 +552,10 @@ func (m *model) tabComplete() {
 	}
 
 	// Rebuild the line with the completion inserted.
-	newLine := curLine[:wordStart] + completion + curLine[offset:]
+	newLine := curLine[:wordStart] + completion + " " + curLine[offset:]
 	lines[line] = newLine
 	newVal := strings.Join(lines, "\n")
-	newOffset := wordStart + len(completion)
+	newOffset := wordStart + len(completion) + 1
 
 	// Set the value and reposition the cursor.
 	m.ta.SetValue(newVal)
