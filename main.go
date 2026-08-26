@@ -432,7 +432,7 @@ func (m *model) resize() {
 	if m.thinking {
 		extra = 1
 	}
-	m.viewport.Height = m.height - inputHeight - extra
+	m.viewport.Height = m.height - m.statusBarHeight() - inputHeight - extra
 	m.ta.SetWidth(m.width)
 	m.refreshViewport()
 }
@@ -690,7 +690,7 @@ func (m *model) setViewportContent(gotoBottom bool) {
 	}
 }
 
-const inputHeight = 5 // status bar (1) + divider (1) + textarea (3)
+const inputHeight = 4 // divider (1) + textarea (3); status bar height is dynamic
 
 // submit starts an agent turn. It's a pointer receiver so it can mutate m
 // in place; this is safe because Update holds an addressable local m and
@@ -787,7 +787,11 @@ func noteInterruption(conv *[]Message) {
 	})
 }
 
-func (m model) View() string {
+func (m *model) statusBarHeight() int {
+	return strings.Count(m.statusBar(), "\n") + 1
+}
+
+func (m *model) statusBar() string {
 	// "do" prefix is animated (spinner) and colored based on state.
 	var prefix string
 	switch {
@@ -823,8 +827,21 @@ func (m model) View() string {
 	}
 	rest += m.rewindLabel()
 
+	// Wrap the complete, ANSI-styled line explicitly. lipgloss Width alone
+	// doesn't reliably wrap long unbroken model names, and leaving this to the
+	// renderer lets the status bar overflow at narrow terminal widths.
+	width := m.width
+	if width < 1 {
+		width = 1
+	}
+	return ansi.Wrap(prefix+dimStyle.Render(rest), width, "")
+}
+
+func (m model) View() string {
+	status := m.statusBar()
+
 	var b strings.Builder
-	b.WriteString(lipgloss.NewStyle().Width(m.width).Render(prefix + dimStyle.Render(rest)))
+	b.WriteString(status)
 	b.WriteString("\n")
 	b.WriteString(m.viewport.View())
 	b.WriteString("\n")
