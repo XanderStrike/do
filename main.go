@@ -576,11 +576,20 @@ func (m *model) tabComplete() {
 		}
 	}
 
-	// Rebuild the line with the completion inserted.
-	newLine := curLine[:wordStart] + completion + " " + curLine[offset:]
+	// Space after the completion unless it's a directory — Tab again should
+	// descend into it, not start a new word.
+	tail := " "
+	if strings.HasSuffix(completion, "/") {
+		tail = ""
+	}
+
+	// Rebuild the line with the completion inserted. Directories end in /
+	// and keep the cursor tight against it — a space would just get in the
+	// way of continuing down the path.
+	newLine := curLine[:wordStart] + completion + tail + curLine[offset:]
 	lines[line] = newLine
 	newVal := strings.Join(lines, "\n")
-	newOffset := wordStart + len(completion) + 1
+	newOffset := wordStart + len(completion) + len(tail)
 
 	// Set the value and reposition the cursor.
 	m.ta.SetValue(newVal)
