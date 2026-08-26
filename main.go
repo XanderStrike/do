@@ -503,50 +503,75 @@ func (m *model) tabComplete() {
 		return
 	}
 
-	// Glob for matches.
-	pattern := filepath.Join(m.cwd, prefix+"*")
+	// Glob for matches. A leading ~ expands to the home directory, and
+	// completions come back in tilde form so the LLM keeps ~ paths.
+	var home string
+	globPrefix := prefix
+	if strings.HasPrefix(prefix, "~") {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return
+		}
+		home = h
+		globPrefix = expandPath(prefix)
+	}
+	pattern := globPrefix + "*"
+	if !filepath.IsAbs(pattern) {
+		pattern = filepath.Join(m.cwd, pattern)
+	}
 	matches, err := filepath.Glob(pattern)
 	if err != nil {
 		return
 	}
 
-	// Filter out the cwd itself and make paths relative.
-	var rel []string
+	// Filter out the cwd itself and make paths relative (or tilde-form).
+	type cand struct {
+		text string // completion text
+		path string // absolute path, for stat
+	}
+	var cands []cand
 	for _, match := range matches {
-		r, err := filepath.Rel(m.cwd, match)
-		if err != nil {
-			continue
+		var text string
+		if home != "" {
+			if match != home && !strings.HasPrefix(match, home+"/") {
+				continue // e.g. glob of ~* matching a sibling like /Users/xander2
+			}
+			text = "~" + strings.TrimPrefix(match, home)
+		} else {
+			r, err := filepath.Rel(m.cwd, match)
+			if err != nil || r == "." {
+				continue
+			}
+			text = r
 		}
-		// Skip directories — only complete to files (and dotfiles).
-		if r == "." {
-			continue
-		}
-		rel = append(rel, r)
+		cands = append(cands, cand{text, match})
 	}
 
-	if len(rel) == 0 {
+	if len(cands) == 0 {
 		return
 	}
 
 	var completion string
-	if len(rel) == 1 {
-		completion = rel[0]
+	if len(cands) == 1 {
+		completion = cands[0].text
 		// Append slash for directories.
-		full := filepath.Join(m.cwd, rel[0])
-		if info, err := os.Stat(full); err == nil && info.IsDir() {
+		if info, err := os.Stat(cands[0].path); err == nil && info.IsDir() {
 			completion += "/"
 		}
 	} else {
 		// Complete to longest common prefix.
-		completion = rel[0]
-		for _, r := range rel[1:] {
-			for !strings.HasPrefix(r, completion) {
+		completion = cands[0].text
+		for _, c := range cands[1:] {
+			for !strings.HasPrefix(c.text, completion) {
 				completion = completion[:len(completion)-1]
 			}
 		}
 		// If the common prefix is a directory, append /.
-		full := filepath.Join(m.cwd, completion)
-		if info, err := os.Stat(full); err == nil && info.IsDir() {
+		p := expandPath(completion)
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(m.cwd, p)
+		}
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
 			completion += "/"
 		}
 	}
