@@ -576,11 +576,16 @@ func (m *model) tabComplete() {
 		}
 	}
 
-	// Space after the completion unless it's a directory — Tab again should
-	// descend into it, not start a new word.
-	tail := " "
-	if strings.HasSuffix(completion, "/") {
-		tail = ""
+	// Space after the completion only when it resolves to an existing file.
+	// Ambiguous partials (common prefix of several matches) keep the cursor
+	// tight so typing continues the path.
+	tail := ""
+	p := expandPath(completion)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(m.cwd, p)
+	}
+	if info, err := os.Stat(p); err == nil && !info.IsDir() {
+		tail = " "
 	}
 
 	// Rebuild the line with the completion inserted. Directories end in /
