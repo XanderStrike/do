@@ -110,7 +110,7 @@ func initialModel() model {
 	vp.SetContent("")
 
 	ta := textarea.New()
-	ta.Placeholder = "Ask me to build something... (Enter to send, Tab to complete, Esc to stop/quit, Ctrl+L to clear session, Ctrl+C to force quit, /help for commands)"
+	ta.Placeholder = "Ask me to build something... (Enter to send, Tab to complete, Opt+←/→ to switch model, Esc to stop/quit, Ctrl+L to clear session, Ctrl+C to force quit, /help for commands)"
 	ta.Focus()
 	ta.CharLimit = 0
 	ta.ShowLineNumbers = false
@@ -272,18 +272,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case tea.KeyTab:
 			if !m.busy {
-				if m.ta.Value() != "" {
-					m.tabComplete()
-				} else {
-					m.cyclePreset(1)
-				}
+				m.tabComplete()
 			}
 			return m, nil
-		case tea.KeyShiftTab:
-			if !m.busy {
+		case tea.KeyLeft:
+			if msg.Alt && !m.busy {
 				m.cyclePreset(-1)
+				return m, nil
 			}
-			return m, nil
+		case tea.KeyRight:
+			if msg.Alt && !m.busy {
+				m.cyclePreset(1)
+				return m, nil
+			}
 		case tea.KeyEsc:
 			if m.rewinding >= 0 {
 				m.rewindCancel()
@@ -948,8 +949,8 @@ func main() {
 		fmt.Fprintf(out, "  DO_API_KEY   API key for the endpoint\n")
 		fmt.Fprintf(out, "  DO_MODEL     model name to use (default: gpt-4o)\n")
 		fmt.Fprintf(out, "\nKeys:\n")
-		fmt.Fprintf(out, "  Tab             complete file path (empty = cycle presets)\n")
-		fmt.Fprintf(out, "  Shift+Tab       cycle model presets\n")
+		fmt.Fprintf(out, "  Tab             complete file path\n")
+		fmt.Fprintf(out, "  Opt+← / Opt+→   cycle model presets\n")
 	}
 	flag.BoolVar(&ephemeral, "ephemeral", false, "don't read or write the session file")
 	flag.BoolVar(&ephemeral, "e", false, "shorthand for --ephemeral")
