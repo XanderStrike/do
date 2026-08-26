@@ -40,7 +40,7 @@ func tools() []Tool {
 					"properties": map[string]any{
 						"path": map[string]any{
 							"type":        "string",
-							"description": "Path to the file to read. Relative paths are resolved against the working directory.",
+							"description": "Path to the file to read. Relative paths are resolved against the working directory. A leading ~ expands to the home directory.",
 						},
 						"start_line": map[string]any{
 							"type":        "integer",
@@ -65,7 +65,7 @@ func tools() []Tool {
 					"properties": map[string]any{
 						"path": map[string]any{
 							"type":        "string",
-							"description": "Path to the file to write.",
+							"description": "Path to the file to write. A leading ~ expands to the home directory.",
 						},
 						"content": map[string]any{
 							"type":        "string",
@@ -86,7 +86,7 @@ func tools() []Tool {
 					"properties": map[string]any{
 						"path": map[string]any{
 							"type":        "string",
-							"description": "Path to the file to edit. Relative paths are resolved against the working directory.",
+							"description": "Path to the file to edit. Relative paths are resolved against the working directory. A leading ~ expands to the home directory.",
 						},
 						"old_string": map[string]any{
 							"type":        "string",
@@ -121,6 +121,19 @@ func tools() []Tool {
 	}
 }
 
+// expandPath expands a leading ~ or ~user to the home directory. The shell
+// isn't involved in the file tools, so the LLM's habit of writing ~/... would
+// otherwise hit a literal "~" directory.
+func expandPath(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home, err := os.UserHomeDir()
+		if err == nil {
+			return filepath.Join(home, strings.TrimPrefix(p, "~"))
+		}
+	}
+	return p
+}
+
 // runTool executes a tool call by name with raw JSON arguments and returns a
 // string result (or an error message, which is also just a string for the LLM).
 func runTool(ctx context.Context, name, argsJSON string) string {
@@ -134,7 +147,7 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 		if err := json.Unmarshal([]byte(argsJSON), &a); err != nil {
 			return "error parsing arguments: " + err.Error()
 		}
-		data, err := os.ReadFile(a.Path)
+		data, err := os.ReadFile(expandPath(a.Path))
 		if err != nil {
 			return "error: " + err.Error()
 		}
@@ -168,13 +181,14 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 		if err := json.Unmarshal([]byte(argsJSON), &a); err != nil {
 			return "error parsing arguments: " + err.Error()
 		}
-		if err := os.MkdirAll(filepath.Dir(a.Path), 0o755); err != nil {
+		path := expandPath(a.Path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return "error creating dirs: " + err.Error()
 		}
-		if err := os.WriteFile(a.Path, []byte(a.Content), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(a.Content), 0o644); err != nil {
 			return "error: " + err.Error()
 		}
-		return fmt.Sprintf("wrote %d bytes to %s", len(a.Content), a.Path)
+		return fmt.Sprintf("wrote %d bytes to %s", len(a.Content), path)
 
 	case "edit_file":
 		var a struct {
@@ -185,7 +199,7 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 		if err := json.Unmarshal([]byte(argsJSON), &a); err != nil {
 			return "error parsing arguments: " + err.Error()
 		}
-		return editFile(a.Path, a.OldString, a.NewString)
+		return editFile(expandPath(a.Path), a.OldString, a.NewString)
 
 	case "shell":
 		var a struct {
