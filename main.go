@@ -110,7 +110,7 @@ func initialModel() model {
 	vp.SetContent("")
 
 	ta := textarea.New()
-	ta.Placeholder = "Ask me to build something... (Enter to send, Tab to switch model, Esc to stop/quit, Ctrl+L to clear session, Ctrl+C to force quit, /help for commands)"
+	ta.Placeholder = "Ask me to build something... (Enter to send, Tab to complete, Esc to stop/quit, Ctrl+L to clear session, Ctrl+C to force quit, /help for commands)"
 	ta.Focus()
 	ta.CharLimit = 0
 	ta.ShowLineNumbers = false
@@ -272,7 +272,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case tea.KeyTab:
 			if !m.busy {
-				m.cyclePreset(1)
+				if m.ta.Value() != "" {
+					m.tabComplete()
+				} else {
+					m.cyclePreset(1)
+				}
 			}
 			return m, nil
 		case tea.KeyShiftTab:
@@ -470,6 +474,95 @@ func (m *model) flushSteering() {
 	input := m.steering[0]
 	m.steering = m.steering[1:]
 	m.submit(input)
+}
+
+// tabComplete tries to complete the word before the cursor against files in cwd.
+// If one match, completes fully; if multiple, completes the longest common prefix.
+func (m *model) tabComplete() {
+	val := m.ta.Value()
+	line := m.ta.Line()
+	li := m.ta.LineInfo()
+	lines := strings.Split(val, "\n")
+	if line >= len(lines) {
+		return
+	}
+	curLine := lines[line]
+	offset := li.CharOffset
+	if offset > len(curLine) {
+		offset = len(curLine)
+	}
+
+	// Find the word before the cursor: walk backwards to a space or line start.
+	wordStart := offset
+	for wordStart > 0 && curLine[wordStart-1] != ' ' {
+		wordStart--
+	}
+	prefix := curLine[wordStart:offset]
+	if prefix == "" {
+		return
+	}
+
+	// Glob for matches.
+	pattern := filepath.Join(m.cwd, prefix+"*")
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return
+	}
+
+	// Filter out the cwd itself and make paths relative.
+	var rel []string
+	for _, match := range matches {
+		r, err := filepath.Rel(m.cwd, match)
+		if err != nil {
+			continue
+		}
+		// Skip directories — only complete to files (and dotfiles).
+		if r == "." {
+			continue
+		}
+		rel = append(rel, r)
+	}
+
+	if len(rel) == 0 {
+		return
+	}
+
+	var completion string
+	if len(rel) == 1 {
+		completion = rel[0]
+		// Append slash for directories.
+		full := filepath.Join(m.cwd, rel[0])
+		if info, err := os.Stat(full); err == nil && info.IsDir() {
+			completion += "/"
+		}
+	} else {
+		// Complete to longest common prefix.
+		completion = rel[0]
+		for _, r := range rel[1:] {
+			for !strings.HasPrefix(r, completion) {
+				completion = completion[:len(completion)-1]
+			}
+		}
+		// If the common prefix is a directory, append /.
+		full := filepath.Join(m.cwd, completion)
+		if info, err := os.Stat(full); err == nil && info.IsDir() {
+			completion += "/"
+		}
+	}
+
+	// Rebuild the line with the completion inserted.
+	newLine := curLine[:wordStart] + completion + curLine[offset:]
+	lines[line] = newLine
+	newVal := strings.Join(lines, "\n")
+	newOffset := wordStart + len(completion)
+
+	// Set the value and reposition the cursor.
+	m.ta.SetValue(newVal)
+	m.ta.CursorStart()
+	for i := 0; i < line; i++ {
+		m.ta.CursorDown()
+	}
+	m.ta.SetCursor(newOffset)
 }
 
 // cyclePreset rotates the model/preset selection and shows a note in the
@@ -855,7 +948,8 @@ func main() {
 		fmt.Fprintf(out, "  DO_API_KEY   API key for the endpoint\n")
 		fmt.Fprintf(out, "  DO_MODEL     model name to use (default: gpt-4o)\n")
 		fmt.Fprintf(out, "\nKeys:\n")
-		fmt.Fprintf(out, "  Tab / Shift+Tab  cycle model presets\n")
+		fmt.Fprintf(out, "  Tab             complete file path (empty = cycle presets)\n")
+		fmt.Fprintf(out, "  Shift+Tab       cycle model presets\n")
 	}
 	flag.BoolVar(&ephemeral, "ephemeral", false, "don't read or write the session file")
 	flag.BoolVar(&ephemeral, "e", false, "shorthand for --ephemeral")
