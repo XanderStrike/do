@@ -427,6 +427,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) resize() {
+	// Capture this before changing the height. Shrinking the viewport for the
+	// thinking banner can make AtBottom report false even when the user was
+	// following the latest output, which would leave the last line underneath
+	// the banner.
+	atBottom := m.viewport.AtBottom()
 	m.viewport.Width = m.width
 	extra := 0
 	if m.thinking {
@@ -434,7 +439,7 @@ func (m *model) resize() {
 	}
 	m.viewport.Height = m.height - m.statusBarHeight() - inputHeight - extra
 	m.ta.SetWidth(m.width)
-	m.refreshViewport()
+	m.setViewportContent(atBottom)
 }
 
 func (m *model) appendBlock(s string) {
