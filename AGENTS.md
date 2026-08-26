@@ -124,7 +124,7 @@ That's the whole codebase — six files, ~1,700 LOC. Keep it minimal.
 
 ## When you make changes
 
-1. `go build -o do` to confirm it compiles.
+1. `go build -o do` to confirm it compiles and replace the binary in the working directory.
 2. `go vet ./...` for static checks.
 3. Summarize what you changed briefly — that matches the style of this project.
 

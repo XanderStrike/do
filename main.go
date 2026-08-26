@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -419,6 +420,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.ta, cmd = m.ta.Update(msg)
 	cmds = append(cmds, cmd)
+
+	// Sanitize the textarea on mouse events: a stray SGR mouse report can leak
+	// into the focused input (bubbletea sometimes blocks on the report's bytes
+	// until they land as typed chars). Strip the leaked junk so the user
+	// doesn't have to backspace over it. SetValue resets the cursor to 0,
+	// which is fine — a mouse event never moves the textarea cursor anyway.
+	if _, ok := msg.(tea.MouseMsg); ok {
+		if m.ta.Value() != "" && straySeq.MatchString(m.ta.Value()) {
+			m.ta.SetValue(straySeq.ReplaceAllString(m.ta.Value(), ""))
+		}
+	}
 	if _, ok := msg.(tea.KeyMsg); !ok {
 		m.viewport, cmd = m.viewport.Update(msg)
 		cmds = append(cmds, cmd)
@@ -680,6 +692,13 @@ func (m *model) refreshViewport() {
 func (m *model) refreshViewportBottom() {
 	m.setViewportContent(true)
 }
+
+// stripHidden strips SGR mouse sequences that occasionally leak into the
+// rendered content. On scroll, a mouse event's ESC is consumed by the viewport
+// but the trailing `[<x;y;MM` bytes can survive into the block text and show
+// up as junk in the viewport. Low-effort filter; the root cause is bubbling via
+// the viewport/textarea key routing and isn't worth chasing here.
+var straySeq = regexp.MustCompile(`\[\<[0-9;]+[mM]`)
 
 func (m *model) setViewportContent(gotoBottom bool) {
 	// Pre-wrap content to the viewport width. The viewport's own rendering
