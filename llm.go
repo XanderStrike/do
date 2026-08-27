@@ -166,16 +166,23 @@ func activePresetPath() string {
 	return filepath.Join(stateDir(), "active-preset")
 }
 
-// saveActivePreset persists the active preset's name (best-effort).
-func saveActivePreset(name string) {
-	if name == "" {
+// saveActivePreset persists the active preset's model (best-effort). The model
+// is used rather than the display name because multiple presets may share a
+// name (for example, several models from the same provider).
+func saveActivePreset(p Preset) {
+	value := p.Model
+	if value == "" {
+		value = p.Name
+	}
+	if value == "" {
 		return
 	}
 	os.MkdirAll(stateDir(), 0o755)
-	os.WriteFile(activePresetPath(), []byte(name), 0o644)
+	os.WriteFile(activePresetPath(), []byte(value), 0o644)
 }
 
-// loadActivePreset returns the persisted active preset name, if any.
+// loadActivePreset returns the persisted active preset model (or legacy name),
+// if any.
 func loadActivePreset() string {
 	data, err := os.ReadFile(activePresetPath())
 	if err != nil {
@@ -192,7 +199,9 @@ func newLLMClient() *LLMClient {
 	if len(c.presets) > 0 {
 		active := loadActivePreset()
 		for i, p := range c.presets {
-			if p.Name != "" && p.Name == active {
+			// Match the model first. This handles duplicate preset names;
+			// matching the name remains compatible with older state files.
+			if (p.Model != "" && p.Model == active) || (p.Model == "" && p.Name == active) {
 				c.active = i
 				break
 			}
@@ -227,7 +236,7 @@ func (c *LLMClient) cyclePreset(delta int) {
 	}
 	c.active = (c.active + delta + len(c.presets)) % len(c.presets)
 	c.applyPreset()
-	saveActivePreset(c.presets[c.active].Name)
+	saveActivePreset(c.presets[c.active])
 }
 
 // activePresetName returns the active preset's name ("" for the default).
