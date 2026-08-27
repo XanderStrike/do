@@ -66,6 +66,7 @@ type model struct {
 	// text for editing. Enter resubmits, Esc/opt+down past the end cancels.
 	rewinding   int    // index into conv of the selected user message, -1 when off
 	rewindSaved string // textarea content to restore on cancel
+	branch      string // cached git branch, refreshed at turn end (see idle)
 }
 
 // mdRenderer renders assistant markdown to ANSI. Word wrap is disabled here
@@ -134,6 +135,7 @@ func initialModel() model {
 		spinner:   sp,
 		blocks:    []string{},
 		rewinding: -1,
+		branch:    gitBranch(cwd),
 	}
 
 	// Resume session from the XDG state home (unless --ephemeral).
@@ -485,6 +487,10 @@ func (m *model) idle() {
 	m.busy = false
 	m.cancel = nil
 	m.clearThinking()
+	// A tool run during the turn may have checked out another branch;
+	// re-resolve here so the status bar picks it up. statusBar() renders on
+	// every frame, so it reads the cached m.branch instead of spawning git.
+	m.branch = gitBranch(m.cwd)
 }
 
 // save persists the current conversation and session totals. Called at turn
@@ -839,8 +845,8 @@ func (m *model) statusBar() string {
 
 	// Status bar across the top: [do] - path (git-branch) - model
 	rest := " - " + m.cwd
-	if br := gitBranch(m.cwd); br != "" {
-		rest += " (" + br + ")"
+	if m.branch != "" {
+		rest += " (" + m.branch + ")"
 	}
 	rest += " - " + m.llm.ModelLabel()
 	if m.total != nil && m.total.Cost > 0 {
