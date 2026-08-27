@@ -176,13 +176,6 @@ func summarizePrompt(conversation string) string {
 // needed to summarize (pi does the same).
 const maxSummaryChars = 4000
 
-func truncateForSummary(s string) string {
-	if utf8.RuneCountInString(s) <= maxSummaryChars {
-		return s
-	}
-	return string([]rune(s)[:maxSummaryChars]) + "\n\n[... truncated]"
-}
-
 // serializeConversation renders messages as plain text for the summarization
 // prompt: role-prefixed, with tool results paired to the preceding tool call.
 func serializeConversation(msgs []Message) string {
@@ -191,15 +184,15 @@ func serializeConversation(msgs []Message) string {
 	for _, m := range msgs {
 		switch m.Role {
 		case "user":
-			fmt.Fprintf(&b, "## user\n%s\n\n", truncateForSummary(m.Content))
+			fmt.Fprintf(&b, "## user\n%s\n\n", truncate(m.Content, maxSummaryChars))
 		case "assistant":
 			if m.Content != "" {
-				fmt.Fprintf(&b, "## assistant\n%s\n\n", truncateForSummary(m.Content))
+				fmt.Fprintf(&b, "## assistant\n%s\n\n", truncate(m.Content, maxSummaryChars))
 			}
 			pending = pending[:0]
 			for _, tc := range m.ToolCalls {
 				fmt.Fprintf(&b, "## assistant tool call: %s\n%s\n\n",
-					tc.Function.Name, truncateForSummary(tc.Function.Arguments))
+					tc.Function.Name, truncate(tc.Function.Arguments, maxSummaryChars))
 				pending = append(pending, tc.Function.Name)
 			}
 		case "tool":
@@ -208,7 +201,7 @@ func serializeConversation(msgs []Message) string {
 				name = "tool result: " + pending[0]
 				pending = pending[1:]
 			}
-			fmt.Fprintf(&b, "## %s\n%s\n\n", name, truncateForSummary(m.Content))
+			fmt.Fprintf(&b, "## %s\n%s\n\n", name, truncate(m.Content, maxSummaryChars))
 		}
 	}
 	return strings.TrimSpace(b.String())

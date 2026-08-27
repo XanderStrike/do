@@ -983,12 +983,28 @@ func comma(n int) string {
 	return b.String()
 }
 
-func truncateOneLine(s string) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	if utf8.RuneCountInString(s) > 200 {
-		return string([]rune(s)[:200]) + "..."
+// maxArgChars caps tool arguments shown inline in the display.
+const maxArgChars = 200
+
+// Truncation helpers. There are exactly two: truncate (rune-based) and
+// truncateLines (line-based). Everything else delegates to truncate.
+
+// truncatedSuffix marks content cut short by truncate and truncateLines.
+const truncatedSuffix = "...[truncated]"
+
+// truncate cuts s to at most n runes, appending truncatedSuffix when
+// characters were dropped.
+func truncate(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
 	}
-	return s
+	return string([]rune(s)[:n]) + truncatedSuffix
+}
+
+// truncateOneLine flattens s onto a single line (tool arguments are shown
+// inline) and caps it at maxArgChars runes.
+func truncateOneLine(s string) string {
+	return truncate(strings.ReplaceAll(s, "\n", " "), maxArgChars)
 }
 
 // truncateLines truncates s to at most n lines, appending a truncation
@@ -998,7 +1014,7 @@ func truncateLines(s string, n int) string {
 	if len(lines) <= n {
 		return s
 	}
-	return strings.Join(lines[:n], "\n") + "\n...[truncated]"
+	return strings.Join(lines[:n], "\n") + "\n" + truncatedSuffix
 }
 
 // renderHistoryBlock renders a stored message for display when resuming a

@@ -13,8 +13,10 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 )
+
+// maxToolResultChars caps tool results returned to the model.
+const maxToolResultChars = 20000
 
 // Tool is an OpenAI-style function tool definition.
 type Tool struct {
@@ -243,7 +245,7 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 		if s == "" {
 			return "(no output)"
 		}
-		return truncate(s, 20000)
+		return truncate(s, maxToolResultChars)
 
 	default:
 		return "unknown tool: " + name
@@ -273,12 +275,4 @@ func editFile(path, oldStr, newStr string) string {
 		return "error: " + err.Error()
 	}
 	return fmt.Sprintf("edited %s (replaced %d bytes with %d bytes)", path, len(oldStr), len(newStr))
-}
-
-func truncate(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:n]) + "\n...[truncated]"
 }
