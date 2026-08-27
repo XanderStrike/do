@@ -420,6 +420,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.ta, cmd = m.ta.Update(msg)
 	cmds = append(cmds, cmd)
+	if m.ta.Height() != m.inputTextareaHeight() {
+		m.resize()
+	}
 
 	// Sanitize the textarea on mouse events: a stray SGR mouse report can leak
 	// into the focused input (bubbletea sometimes blocks on the report's bytes
@@ -445,13 +448,21 @@ func (m *model) resize() {
 	// the banner.
 	atBottom := m.viewport.AtBottom()
 	m.viewport.Width = m.width
+	m.ta.SetWidth(m.width)
+	m.ta.SetHeight(m.inputTextareaHeight())
 	extra := 0
 	if m.thinking {
 		extra = 1
 	}
-	m.viewport.Height = m.height - m.statusBarHeight() - inputHeight - extra
-	m.ta.SetWidth(m.width)
+	inputHeight := m.ta.Height() + 1 // divider plus textarea
+	m.viewport.Height = max(1, m.height-m.statusBarHeight()-inputHeight-extra)
 	m.setViewportContent(atBottom)
+}
+
+// inputTextareaHeight keeps the whole multiline prompt visible instead of
+// making the textarea scroll after its initial three lines.
+func (m *model) inputTextareaHeight() int {
+	return max(3, m.ta.LineCount())
 }
 
 func (m *model) appendBlock(s string) {
@@ -713,8 +724,6 @@ func (m *model) setViewportContent(gotoBottom bool) {
 		m.viewport.GotoBottom()
 	}
 }
-
-const inputHeight = 4 // divider (1) + textarea (3); status bar height is dynamic
 
 // submit starts an agent turn. It's a pointer receiver so it can mutate m
 // in place; this is safe because Update holds an addressable local m and
