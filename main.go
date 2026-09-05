@@ -377,16 +377,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = msg.err.Error()
 		m.appendBlock(errStyle.Render("error: " + msg.err.Error()))
 		m.refreshViewport()
-		m.idle()
-		m.save()
-		m.flushSteering()
+		m.turnEnd(true) // keep err set so View keeps showing the error state
 
 	case compactDoneMsg:
-		m.idle()
-		m.err = ""
 		*m.conv = msg.conv
 		m.total = addUsage(m.total, msg.usage)
-		m.save()
 		// Rebuild the transcript from the new history: the summary message
 		// replaces the compacted blocks, recent turns re-render as-is.
 		m.blocks = nil
@@ -397,22 +392,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			"↳ compacted: %d messages → summary (≈%s → ≈%s tokens)",
 			msg.summarized, comma(msg.tokensBefore), comma(msg.tokensAfter))))
 		m.refreshViewportBottom()
-		m.flushSteering()
+		m.turnEnd(false)
 
 	case doneMsg:
-		m.idle()
-		m.err = ""
-		m.save()
-		m.flushSteering()
+		m.turnEnd(false)
 	case stopMsg:
 		if msg.note != "" {
 			m.appendBlock(dimStyle.Render(msg.note))
 			m.refreshViewport()
 		}
-		m.idle()
-		m.err = ""
-		m.save()
-		m.flushSteering()
+		m.turnEnd(false)
 	}
 
 	// Forward to textarea. Only forward non-key messages to the viewport —
@@ -497,6 +486,20 @@ func (m *model) idle() {
 // end (done/stop/err) and on submit.
 func (m *model) save() {
 	saveSession(m.cwd, m.conv, m.total)
+}
+
+// turnEnd runs the common end-of-turn sequence: settle out of busy, clear (or
+// keep) the error state, persist the session, and flush queued steering.
+// keepErr=true leaves m.err set so View keeps showing the last error state
+// (only the errMsg handler wants that); the done/stop/compact handlers clear
+// it so the next turn starts clean.
+func (m *model) turnEnd(keepErr bool) {
+	m.idle()
+	if !keepErr {
+		m.err = ""
+	}
+	m.save()
+	m.flushSteering()
 }
 
 // flushSteering submits the first queued steering message as a new turn, if
