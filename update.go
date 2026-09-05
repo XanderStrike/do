@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -158,7 +159,9 @@ func installUpdate(tag string) (string, error) {
 }
 
 // updateAssetName maps the runtime to the release asset name, matching the
-// install.sh platform detection and the workflow's dist naming.
+// install.sh platform detection and the workflow's dist naming. The platform
+// matrix lives in three places (install.sh, .gitea/workflows/build.yml,
+// this function) — keep them in sync.
 func updateAssetName() (string, error) {
 	switch runtime.GOOS {
 	case "darwin", "linux":
@@ -167,13 +170,29 @@ func updateAssetName() (string, error) {
 	}
 	arch := runtime.GOARCH
 	switch arch {
+	case "amd64", "arm64", "riscv64", "loong64":
 	case "arm":
-		arch = "arm-v7" // workflow always builds linux/arm with GOARM=7
-	case "amd64", "arm64":
+		// 32-bit ARM assets are named by GOARM variant (arm-v6, arm-v7);
+		// the workflow builds both, install.sh ships both for armv6l/armv7l.
+		arch = "arm-v" + buildGOARM()
 	default:
 		return "", fmt.Errorf("unsupported architecture: %s", arch)
 	}
 	return "do-" + runtime.GOOS + "-" + arch, nil
+}
+
+// buildGOARM returns the GOARM the running binary was built with ("6", "7"),
+// defaulting to "7" (Go's built-in default). The runtime exposes no exported
+// GOARM, so it's read from the embedded build info.
+func buildGOARM() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			if s.Key == "GOARM" && s.Value != "" {
+				return s.Value
+			}
+		}
+	}
+	return "7"
 }
 
 // autoUpdate checks at most once per updatePeriod and installs a newer
