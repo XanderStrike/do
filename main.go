@@ -522,17 +522,18 @@ func (m *model) tabComplete() {
 		return
 	}
 	curLine := lines[line]
-	offset := li.CharOffset
-	if offset > len(curLine) {
-		offset = len(curLine)
+	curRunes := []rune(curLine)
+	offset := li.CharOffset // character offset, so index into runes not bytes
+	if offset > len(curRunes) {
+		offset = len(curRunes)
 	}
 
 	// Find the word before the cursor: walk backwards to a space or line start.
 	wordStart := offset
-	for wordStart > 0 && curLine[wordStart-1] != ' ' {
+	for wordStart > 0 && curRunes[wordStart-1] != ' ' {
 		wordStart--
 	}
-	prefix := curLine[wordStart:offset]
+	prefix := string(curRunes[wordStart:offset])
 	if prefix == "" {
 		return
 	}
@@ -625,10 +626,10 @@ func (m *model) tabComplete() {
 	// Rebuild the line with the completion inserted. Directories end in /
 	// and keep the cursor tight against it — a space would just get in the
 	// way of continuing down the path.
-	newLine := curLine[:wordStart] + completion + tail + curLine[offset:]
+	newLine := string(curRunes[:wordStart]) + completion + tail + string(curRunes[offset:])
 	lines[line] = newLine
 	newVal := strings.Join(lines, "\n")
-	newOffset := wordStart + len(completion) + len(tail)
+	newOffset := wordStart + utf8.RuneCountInString(completion) + utf8.RuneCountInString(tail)
 
 	// Set the value and reposition the cursor.
 	m.ta.SetValue(newVal)
