@@ -6,7 +6,7 @@ package main
 // (base_url, api_key, model, name) or env: DO_BASE_URL, DO_API_KEY, DO_MODEL.
 // Env wins over the active preset, which wins over the built-in defaults.
 // The active preset persists to the XDG state home and is restored on launch;
-// the TUI cycles presets with Tab / Shift+Tab.
+// the TUI cycles presets with Opt+←/→.
 
 import (
 	"bufio"

@@ -4,7 +4,7 @@ A super-minimal terminal coding agent built with Go + [Bubble Tea](https://githu
 
 ![](do.webp)
 
-~1,300 loc, ~10mb binary, <200tok system prompt, runs on a potato and looks good doing it.
+~2,700 loc, ~10mb binary, <200tok system prompt, runs on a potato and looks good doing it.
 
 Four tools, that's it:
 
@@ -57,7 +57,8 @@ treated as locally managed, so self-update never touches it. Set
 ## Configure
 
 Model config lives in `~/.config/do/config.json` (or `$XDG_CONFIG_HOME/do/config.json`)
-as a list of presets you can cycle through with **Tab / Shift+Tab** in the TUI:
+as a list of presets you can cycle through with **Opt+← / Opt+→** in the TUI
+(Tab is file-path completion):
 
 ```json
 {

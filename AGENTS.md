@@ -24,7 +24,7 @@ self-update). Self-update also skips symlinked executables — the symlink targe
 (e.g. a source-checkout binary) is treated as locally managed.
 
 Config via `~/.config/do/config.json` (or `$XDG_CONFIG_HOME/do/config.json`) as a
-list of presets, cycled in the TUI with Tab / Shift+Tab:
+list of presets, cycled in the TUI with Opt+←/→:
 
 ```
 {
@@ -54,14 +54,14 @@ The active preset persists to the XDG state home and restores on launch.
 | File      | Responsibility                                                       |
 |-----------|----------------------------------------------------------------------|
 | `main.go` | Bubble Tea TUI: viewport, textarea, spinner. The agent loop goroutine + system prompt. Also `runCLI` for non-interactive mode. |
-| `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. Loads model presets from `$XDG_CONFIG_HOME/do/config.json`; Tab/Shift+Tab cycles them in the TUI. |
+| `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. Loads model presets from `$XDG_CONFIG_HOME/do/config.json`; Opt+←/→ cycles them in the TUI. |
 | `tools.go`| Tool JSON-schema definitions + `runTool` dispatch + `editFile` helper. |
 | `session.go` | Session persistence: saves conversation to the XDG state home, auto-resumes. |
 | `rewind.go` | Rewind: opt+↑/↓ step back/forward between user messages; edit in the textarea, Enter resubmits and discards the tail, Esc cancels. |
 | `compact.go` | `/compact` slash command: keeps the recent tail within a token budget, summarizes the older history with a no-tools LLM call (inspired by pi's compaction.ts, but rudimentary). |
 | `update.go` | Self-update: embedded version, Gitea release check, atomic binary replacement. |
 
-That's the whole codebase — six files, ~1,700 LOC. Keep it minimal.
+That's the whole codebase — seven files, ~2,700 LOC. Keep it minimal.
 
 ## Architecture
 
@@ -85,7 +85,7 @@ That's the whole codebase — six files, ~1,700 LOC. Keep it minimal.
 ## Conventions
 
 - **Minimalism is the point.** Don't add dependencies or abstractions unless
-  they're clearly worth it. Four files is the right number of files.
+  they're clearly worth it. Seven files is the right number of files.
 - **Error strings from tools are just strings.** `runTool` returns a string,
   not an error; error messages are prefixed with `"error:"` and fed back to
   the LLM as the tool result. Keep this pattern.
