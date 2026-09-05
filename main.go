@@ -143,9 +143,7 @@ func initialModel() model {
 		if prior, total := loadSession(cwd); len(prior) > 0 {
 			msgs = append(msgs, prior...)
 			m.total = total
-			for _, msg := range prior {
-				m.blocks = append(m.blocks, renderHistoryBlock(msg))
-			}
+			m.rebuildBlocks(prior)
 			m.refreshViewport()
 		}
 	}
@@ -384,11 +382,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.total = addUsage(m.total, msg.usage)
 		// Rebuild the transcript from the new history: the summary message
 		// replaces the compacted blocks, recent turns re-render as-is.
-		m.blocks = nil
-		for _, mm := range (*m.conv)[1:] {
-			m.blocks = append(m.blocks, renderHistoryBlock(mm))
-		}
-		m.appendBlock(dimStyle.Render(fmt.Sprintf(
+		m.rebuildBlocks((*m.conv)[1:], dimStyle.Render(fmt.Sprintf(
 			"↳ compacted: %d messages → summary (≈%s → ≈%s tokens)",
 			msg.summarized, comma(msg.tokensBefore), comma(msg.tokensAfter))))
 		m.refreshViewportBottom()
@@ -458,6 +452,21 @@ func (m *model) inputTextareaHeight() int {
 
 func (m *model) appendBlock(s string) {
 	m.blocks = append(m.blocks, s)
+}
+
+// rebuildBlocks re-renders the viewport from conversation messages, skipping
+// any whose history render is empty (the system prompt at index 0 has no
+// display representation) and appending extra blocks (e.g. the rewind banner)
+// after. Used by every path that reconstructs the transcript from history:
+// session resume, /compact, and rewind.
+func (m *model) rebuildBlocks(msgs []Message, extra ...string) {
+	m.blocks = nil
+	for _, msg := range msgs {
+		if b := renderHistoryBlock(msg); b != "" {
+			m.blocks = append(m.blocks, b)
+		}
+	}
+	m.blocks = append(m.blocks, extra...)
 }
 
 // clearThinking hides the marquee and resets its buffer.

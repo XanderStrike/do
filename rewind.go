@@ -40,13 +40,7 @@ func rewindPos(conv []Message, sel int) int {
 // Live blocks don't map 1:1 to messages (tool start/result each append one),
 // so rewind re-renders from history instead of slicing m.blocks.
 func (m *model) renderTranscript(upto int) {
-	m.blocks = nil
-	for _, msg := range (*m.conv)[:upto] {
-		if b := renderHistoryBlock(msg); b != "" {
-			m.blocks = append(m.blocks, b)
-		}
-	}
-	m.blocks = append(m.blocks, m.rewindBanner())
+	m.rebuildBlocks((*m.conv)[:upto], m.rewindBanner())
 }
 
 // rewindBanner renders the cut-point banner shown at the bottom of the
@@ -158,12 +152,7 @@ func (m *model) rewindSubmit(text string) {
 // rebuildTranscript re-renders all blocks from the conversation (sans system
 // prompt). Used when leaving rewind mode.
 func (m *model) rebuildTranscript() {
-	m.blocks = nil
-	for _, msg := range (*m.conv)[1:] {
-		if b := renderHistoryBlock(msg); b != "" {
-			m.blocks = append(m.blocks, b)
-		}
-	}
+	m.rebuildBlocks((*m.conv)[1:])
 }
 
 // rewindLabel renders the status-bar position indicator, e.g. " - ↺ 2/7".
