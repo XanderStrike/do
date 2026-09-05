@@ -1068,13 +1068,17 @@ func main() {
 
 	args := flag.Args()
 	if len(args) > 0 {
-		switch args[0] {
-		case "version":
-			printVersion()
-			return
-		case "update":
-			runUpdateCLI()
-			return
+		// version/update are subcommands only for a bare single word; with a
+		// real prompt ("update the readme") we must not hijack it.
+		if len(args) == 1 {
+			switch args[0] {
+			case "version":
+				printVersion()
+				return
+			case "update":
+				runUpdateCLI()
+				return
+			}
 		}
 		runCLI(strings.Join(args, " "))
 		return
