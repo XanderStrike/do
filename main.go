@@ -952,7 +952,6 @@ func indent(s string) string {
 	return strings.Join(lines, "\n")
 }
 
-// comma formats an integer with comma separators (e.g. 21970 → "21,970").
 // formatCost renders a USD amount compactly: two decimals for >= $0.01
 // (cents), four for sub-cent amounts so small bills stay legible.
 func formatCost(c float64) string {
