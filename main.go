@@ -862,16 +862,12 @@ func (m *model) statusBar() string {
 		rest += " (" + m.branch + ")"
 	}
 	rest += " - " + m.llm.ModelLabel()
+	// cost is a session sum; ctx is the current conversation size (full
+	// rationale in README, "The status bar shows two metrics").
 	if m.total != nil && m.total.Cost > 0 {
-		// Cumulative cost is a genuine session sum: each request's cost adds
-		// to what's been spent, so summing is correct here (unlike tokens).
 		rest += " - " + formatCost(m.total.Cost)
 	}
 	if len(*m.conv) > 1 {
-		// Estimated size of the context sent on the next request (current
-		// conversation). This — not the session-total token count — is what
-		// matters for how close you are to the model's context-window limit,
-		// since the session total double-counts the same history every turn.
 		rest += fmt.Sprintf(" - %s ctx", comma(estimateConvTokens(*m.conv)))
 	}
 	if len(m.steering) > 0 {
@@ -1161,8 +1157,8 @@ func runCLI(prompt string) {
 		saveSession(cwd, &msgs, totalUsage)
 	}
 
-	// Session cost is a cumulative sum (billing metric); the context estimate
-	// is the current conversation size — what fills the model's window.
+	// Same two metrics as the TUI status bar (see README "The status bar
+	// shows two metrics"): cost is the session sum, ctx the conversation size.
 	var parts []string
 	if totalUsage != nil && totalUsage.Cost > 0 {
 		parts = append(parts, formatCost(totalUsage.Cost))

@@ -68,7 +68,7 @@ type completionRequest struct {
 	Stream        bool      `json:"stream"`
 	StreamOptions struct {
 		IncludeUsage bool `json:"include_usage"`
-	} `json:"stream_options,omitempty"`
+	} `json:"stream_options"`
 }
 
 // streamChunk is one SSE data payload from a streaming completion.
