@@ -154,7 +154,7 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 			return "error: " + err.Error()
 		}
 		if a.StartLine == nil && a.EndLine == nil {
-			return string(data)
+			return truncate(string(data), maxToolResultChars)
 		}
 		lines := strings.Split(string(data), "\n")
 		start, end := 1, len(lines)
