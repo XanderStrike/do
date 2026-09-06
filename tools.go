@@ -26,6 +26,24 @@ const tailFrac = 0.4
 // tmpOutputCounter makes temp-file names unique within a process.
 var tmpOutputCounter int
 
+// saveFullOutput persists s to a uniquely-named temp file (mode 0600) so the
+// model can surgically inspect truncated tool output without re-running the
+// command. Returns the path, or nil if the write failed.
+func saveFullOutput(s string) *string {
+	tmpOutputCounter++
+	path := filepath.Join(os.TempDir(), fmt.Sprintf("do-out-%d-%d.txt", os.Getpid(), tmpOutputCounter))
+	if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+		return nil
+	}
+	return &path
+}
+
+// fullOutputHint is appended to truncated results so the model knows the full
+// output is recoverable from a temp file.
+func fullOutputHint(path string) string {
+	return fmt.Sprintf("\n\n[full output saved to %s; inspect with read_file or head/tail]", path)
+}
+
 // truncateHeadTail cuts s to at most n runes using a head+tail window and an
 // informative marker, instead of truncate's bare head-only cut. It keeps
 // whole lines from the start and end of s (capped by the budget), joining
@@ -232,7 +250,14 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 			return "error: " + err.Error()
 		}
 		if a.StartLine == nil && a.EndLine == nil {
-			return truncate(string(data), maxToolResultChars)
+			content := string(data)
+			if utf8.RuneCountInString(content) <= maxToolResultChars {
+				return content
+			}
+			if p := saveFullOutput(content); p != nil {
+				return truncateHeadTail(content, maxToolResultChars) + fullOutputHint(*p)
+			}
+			return truncateHeadTail(content, maxToolResultChars)
 		}
 		lines := strings.Split(string(data), "\n")
 		start, end := 1, len(lines)
@@ -329,13 +354,11 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 		// Persist the full output to a temp file so the model can inspect the
 		// dropped middle surgically (read_file with ranges, or tail/head)
 		// without re-running the command.
-		tmpOutputCounter++
-		path := filepath.Join(os.TempDir(), fmt.Sprintf("do-out-%d-%d.txt", os.Getpid(), tmpOutputCounter))
-		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
-			// can't persist; fall back to a plain head+tail window
-			return truncateHeadTail(s, maxToolResultChars)
+		if p := saveFullOutput(s); p != nil {
+			return truncateHeadTail(s, maxToolResultChars) + fullOutputHint(*p)
 		}
-		return truncateHeadTail(s, maxToolResultChars) + fmt.Sprintf("\n\n[full output saved to %s; inspect with read_file or head/tail]", path)
+		// can't persist; fall back to a plain head+tail window
+		return truncateHeadTail(s, maxToolResultChars)
 
 	default:
 		return "unknown tool: " + name
