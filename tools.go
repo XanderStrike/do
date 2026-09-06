@@ -13,10 +13,88 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 // maxToolResultChars caps tool results returned to the model.
 const maxToolResultChars = 20000
+
+// tailFrac is the fraction of the cap reserved for the tail when a tool
+// result is truncated. The head gets the rest.
+const tailFrac = 0.4
+
+// tmpOutputCounter makes temp-file names unique within a process.
+var tmpOutputCounter int
+
+// truncateHeadTail cuts s to at most n runes using a head+tail window and an
+// informative marker, instead of truncate's bare head-only cut. It keeps
+// whole lines from the start and end of s (capped by the budget), joining
+// them with a marker that reports how many lines/chars were dropped. If the
+// first/last lines alone exceed the budget (single huge line), those sides
+// fall back to a rune-based cut so the model always gets content.
+func truncateHeadTail(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	// Reserve room for the marker so head+tail packing can't crowd it out.
+	markerReserve := 64
+	base := n - markerReserve
+	tailChars := int(float64(base) * tailFrac)
+	headChars := base - tailChars
+	lines := strings.Split(s, "\n")
+
+	// head: whole lines from the start within headChars. Count the join
+	// separator (line + 1) so the final assembled string stays in budget.
+	var head []string
+	used := 0
+	for _, l := range lines {
+		if used+utf8.RuneCountInString(l)+1 > headChars {
+			break
+		}
+		head = append(head, l)
+		used += utf8.RuneCountInString(l) + 1
+	}
+	if used == 0 {
+		// first line alone is bigger than the head budget
+		head = []string{truncate(lines[0], headChars)}
+		used = utf8.RuneCountInString(head[0]) + 1
+	}
+
+	// tail: whole lines from the end within tailChars.
+	var tail []string
+	usedT := 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		if usedT+utf8.RuneCountInString(lines[i])+1 > tailChars {
+			break
+		}
+		tail = append(tail, lines[i])
+		usedT += utf8.RuneCountInString(lines[i]) + 1
+	}
+	if usedT == 0 {
+		tail = []string{truncate(lines[len(lines)-1], tailChars)}
+		usedT = utf8.RuneCountInString(tail[0]) + 1
+	}
+	for i, j := 0, len(tail)-1; i < j; i, j = i+1, j-1 {
+		tail[i], tail[j] = tail[j], tail[i]
+	}
+
+	droppedChars := utf8.RuneCountInString(s) - (used + usedT)
+	if droppedChars <= 0 {
+		// budget holds everything as whole lines; just head-truncate
+		return truncate(s, n)
+	}
+	droppedLines := len(lines) - (len(head) + len(tail))
+	marker := fmt.Sprintf("...[truncated: %d lines / %d chars dropped]...", droppedLines, droppedChars)
+	if utf8.RuneCountInString(marker)+used+usedT > n {
+		marker = fmt.Sprintf("...[%d chars dropped]...", droppedChars)
+	}
+	out := strings.Join(head, "\n") + marker + strings.Join(tail, "\n")
+	if utf8.RuneCountInString(out) > n {
+		// shouldn't happen; guarantee the cap
+		return truncate(s, n)
+	}
+	return out
+}
 
 // Tool is an OpenAI-style function tool definition.
 type Tool struct {
@@ -245,7 +323,19 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 		if s == "" {
 			return "(no output)"
 		}
-		return truncate(s, maxToolResultChars)
+		if utf8.RuneCountInString(s) <= maxToolResultChars {
+			return s
+		}
+		// Persist the full output to a temp file so the model can inspect the
+		// dropped middle surgically (read_file with ranges, or tail/head)
+		// without re-running the command.
+		tmpOutputCounter++
+		path := filepath.Join(os.TempDir(), fmt.Sprintf("do-out-%d-%d.txt", os.Getpid(), tmpOutputCounter))
+		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+			// can't persist; fall back to a plain head+tail window
+			return truncateHeadTail(s, maxToolResultChars)
+		}
+		return truncateHeadTail(s, maxToolResultChars) + fmt.Sprintf("\n\n[full output saved to %s; inspect with read_file or head/tail]", path)
 
 	default:
 		return "unknown tool: " + name
