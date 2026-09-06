@@ -90,10 +90,17 @@ That's the whole codebase — seven files, ~2,700 LOC. Keep it minimal.
   not an error; error messages are prefixed with `"error:"` and fed back to
   the LLM as the tool result. Keep this pattern.
 - **Tool results are truncated for display only.** The view caps results to
-  `maxResultLines` (10) lines via `truncateLines` in main.go; full content
-  still goes to the LLM (and the session). `shell` output is additionally
-  capped at 20k chars in tools.go via `truncate`; `read_file` output is not
-  capped. `truncateOneLine` shortens tool-call args in the view header.
+  `maxResultLines` (10) lines via `truncateLines` in main.go; the full result
+  (subject only to the model cap below) still goes to the LLM and the
+  session. `truncateOneLine` shortens tool-call args in the view header.
+- **Tool results are capped for the model.** `shell` output and uncapped
+  `read_file` calls are limited to `maxToolResultChars` (20k chars) in
+  tools.go. Truncation uses `truncateHeadTail` — a head+tail window with an
+  informative `...[truncated: N lines / M chars dropped]...` marker — and the
+  full output is persisted to a temp file (`saveFullOutput`) with a hint
+  appended so the model can inspect the dropped middle via targeted
+  reads. `read_file` with explicit `start_line`/`end_line` ranges is never
+  capped, since the range bounds it.
 - **Assistant messages are rendered as markdown** through a package-level
   glamour renderer (`renderMarkdown` in main.go, theme picked from the
   terminal background via termenv). Word wrap is disabled there — the
@@ -103,8 +110,9 @@ That's the whole codebase — seven files, ~2,700 LOC. Keep it minimal.
 
 ## Known gotchas
 
-- `truncate` is rune-based but truncates at rune count, not display width —
-  wide CJK/emoji characters will still overflow expected column boundaries.
+- `truncate`/`truncateHeadTail` are rune-based but truncate at rune count, not
+  display width — wide CJK/emoji characters will still overflow expected
+  column boundaries.
 - No tests exist yet. If you change logic, consider adding a test.
 - The agent loop caps at `maxTurns` (50) tool-call iterations per turn to
   prevent runaway loops.
