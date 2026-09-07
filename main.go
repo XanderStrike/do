@@ -71,6 +71,9 @@ type model struct {
 	// modelNote is true while the last transcript block is a "↻ model" switch
 	// note, so consecutive switches rewrite it in place instead of stacking.
 	modelNote bool
+	// turnLimit is true after the agent hits the tool-loop limit; an empty
+	// Enter resumes the same conversation with a fresh loop.
+	turnLimit bool
 }
 
 // mdRenderer renders assistant markdown to ANSI. Word wrap is disabled here
@@ -104,6 +107,7 @@ type toolResultMsg struct{ name, args, result string }
 type usageMsg struct{ usage *Usage }
 type errMsg struct{ err error }
 type doneMsg struct{}
+type turnLimitMsg struct{}
 type stopMsg struct{ note string } // user pressed Esc to stop generation
 type thinkingDeltaMsg struct{ text string }
 type thinkingEndMsg struct{}
@@ -314,6 +318,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
+			if m.turnLimit && strings.TrimSpace(m.ta.Value()) == "" {
+				m.submitContinuation()
+				return m, nil
+			}
 			if m.ta.Value() != "" {
 				input := strings.TrimSpace(m.ta.Value())
 				m.ta.Reset()
@@ -398,6 +406,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case doneMsg:
 		m.turnEnd(false)
+	case turnLimitMsg:
+		m.idle()
+		m.err = ""
+		m.turnLimit = true
+		m.appendBlock(dimStyle.Render(fmt.Sprintf("turn limit (%d) reached — press Enter to continue, or type a message", maxTurns)))
+		m.refreshViewport()
+		m.save()
 	case stopMsg:
 		if msg.note != "" {
 			m.appendBlock(dimStyle.Render(msg.note))
@@ -768,7 +783,13 @@ func (m *model) setViewportContent(gotoBottom bool) {
 // in place; this is safe because Update holds an addressable local m and
 // returns it immediately after, so the mutations propagate back to the
 // framework. The same goes for the other pointer-receiver helpers below.
+func (m *model) submitContinuation() {
+	m.ta.Reset()
+	m.submit("Continue.")
+}
+
 func (m *model) submit(input string) {
+	m.turnLimit = false
 	m.busy = true
 	m.err = ""
 	*m.conv = append(*m.conv, Message{Role: "user", Content: input})
@@ -843,7 +864,7 @@ func runAgent(send func(any), llm *LLMClient, conv *[]Message, cwd string, ctx c
 			})
 		}
 	}
-	send(errMsg{fmt.Errorf("turn limit (%d) reached", maxTurns)})
+	send(turnLimitMsg{})
 }
 
 // noteInterruption trims any incomplete trailing tool-call sequence from the
