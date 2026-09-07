@@ -105,6 +105,24 @@ The supported chat-completions model IDs are `glm-5.3-flash`, `glm-5.3`,
 `deepseek-v4-pro`, `deepseek-v4-flash`, `deepseek-v4-flash-vision-exp`,
 `mimo-v2.5`, `mimo-v2.5-pro`, `hy4-preview`, `hy3`, and `omen-alpha`.
 
+Models served over the Responses API (`/responses`) — `gpt-5.6-luna`,
+`muse-spark-1.3-contributor`, `muse-spark-1.2-contributor` — need an `api`
+field on the preset to select the protocol (default is `"chat"`):
+
+```json
+{
+  "name": "OpenCode Go - GPT 5.6 Luna",
+  "base_url": "https://opencode.ai/zen/go/v1",
+  "api_key": "${OPENCODE_API_KEY}",
+  "model": "gpt-5.6-luna",
+  "api": "responses"
+}
+```
+
+The protocol applies to every request (tool calls, /compact) and carries no
+per-conversation state beyond what do already stores, so `gpt-5.6-luna` works
+like any other preset. The `DO_API` env var overrides it.
+
 `do` sends its own user agent and a stable `x-opencode-session` header for each
 persisted working-directory conversation, allowing OpenCode Go to optimize
 routing and prompt caching.

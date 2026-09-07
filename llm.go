@@ -71,6 +71,87 @@ type completionRequest struct {
 	} `json:"stream_options"`
 }
 
+// Responses API wire types. The Responses API (POST /responses) speaks
+// items/events rather than a messages array; these structs marshal into that
+// shape and parse the streamed events back out, keeping the protocol fully
+// contained in this file.
+
+// responsesRequest is the /responses streaming request body.
+type responsesRequest struct {
+	Model        string `json:"model"`
+	Instructions string `json:"instructions,omitempty"`
+	Input        []any  `json:"input,omitempty"`
+	Tools        []any  `json:"tools,omitempty"`
+	Stream       bool   `json:"stream"`
+}
+
+// responsesTool is a function tool as the Responses API expects it: the name
+// lives at the top level of the tool object (chat completions nests it inside
+// "function").
+type responsesTool struct {
+	Type        string         `json:"type"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Parameters  map[string]any `json:"parameters"`
+}
+
+// responsesToolCall is one of the assistant's tool calls as a top-level input
+// item ("function_call"), matching the shape the API emits and re-accepts on
+// the next request. call_id is the raw stored id — the pair key that
+// function_call_output items reference; the item id is synthesized to an
+// "fc_"-prefixed value only because the API rejects other prefixes there.
+type responsesToolCall struct {
+	Type      string `json:"type"` // "function_call"
+	ID        string `json:"id"`
+	CallID    string `json:"call_id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// responsesToolOutput is a tool result item ("function_call_output").
+type responsesToolOutput struct {
+	Type   string `json:"type"` // "function_call_output"
+	CallID string `json:"call_id"`
+	Output string `json:"output"`
+}
+
+// responsesInputMessage is a plain user/assistant message item. The API
+// re-accepts prior assistant output as a message whose content items are
+// "output_text"; user input uses "input_text". Both carry text the same way.
+type responsesInputMessage struct {
+	Type    string `json:"type"` // "message"
+	Role    string `json:"role"` // "user" | "assistant"
+	Content []struct {
+		Type string `json:"type"` // "input_text" | "output_text"
+		Text string `json:"text"`
+	} `json:"content"`
+}
+
+// responsesUsage is the usage object in the response.completed event. The
+// Responses API names its fields input/output rather than prompt/completion,
+// so it maps onto the canonical Usage (below) instead of being used directly.
+type responsesUsage struct {
+	InputTokens  int `json:"input_tokens"`
+	OutputTokens int `json:"output_tokens"`
+	TotalTokens  int `json:"total_tokens"`
+}
+
+// respStreamEvent is one SSE data payload from a streaming /responses
+// request. Only the fields and event types do cares about are present.
+type respStreamEvent struct {
+	Type        string          `json:"type"`
+	Usage       *responsesUsage `json:"usage,omitempty"`
+	Delta       string          `json:"delta,omitempty"`
+	OutputIndex int             `json:"output_index"`
+	Item        struct {
+		ID        string `json:"id"`
+		Type      string `json:"type"` // "function_call" | "message" | ...
+		Name      string `json:"name"`
+		CallID    string `json:"call_id"`
+		Arguments string `json:"arguments"`
+	} `json:"item"`
+}
+
 // streamChunk is one SSE data payload from a streaming completion.
 type streamChunk struct {
 	Choices []struct {
@@ -98,6 +179,9 @@ type LLMClient struct {
 	BaseURL string
 	APIKey  string
 	Model   string
+	// Protocol selects the wire API: "chat" (OpenAI chat completions, the
+	// default) or "responses" (OpenAI Responses API).
+	Protocol string
 	// SessionID is stable for the persisted conversation and is sent to
 	// providers that use it for routing and prompt caching.
 	SessionID string
@@ -107,13 +191,15 @@ type LLMClient struct {
 }
 
 // Preset is one provider/model entry from the config file: an optional name
-// (shown when cycling), an OpenAI-compatible base URL, an API key, and the
-// model to use. All fields are optional; empty ones fall back to defaults.
+// (shown when cycling), an OpenAI-compatible base URL, an API key, the model
+// to use, and an optional API protocol ("chat" or "responses"; defaults to
+// "chat"). All fields are optional; empty ones fall back to defaults.
 type Preset struct {
-	Name    string `json:"name"`
-	BaseURL string `json:"base_url"`
-	APIKey  string `json:"api_key"`
-	Model   string `json:"model"`
+	Name     string `json:"name"`
+	BaseURL  string `json:"base_url"`
+	APIKey   string `json:"api_key"`
+	Model    string `json:"model"`
+	Protocol string `json:"api,omitempty"`
 }
 
 // config is the model configuration read from the XDG config home: a list of
@@ -159,6 +245,7 @@ func loadPresets() []Preset {
 		presets[i].BaseURL = os.ExpandEnv(presets[i].BaseURL)
 		presets[i].APIKey = os.ExpandEnv(presets[i].APIKey)
 		presets[i].Model = os.ExpandEnv(presets[i].Model)
+		presets[i].Protocol = os.ExpandEnv(presets[i].Protocol)
 	}
 	return presets
 }
@@ -217,6 +304,7 @@ func newLLMClient() *LLMClient {
 	c.BaseURL = firstNonEmpty(os.Getenv("DO_BASE_URL"), c.BaseURL, "https://api.openai.com/v1")
 	c.Model = firstNonEmpty(os.Getenv("DO_MODEL"), c.Model, "gpt-4o")
 	c.APIKey = firstNonEmpty(os.Getenv("DO_API_KEY"), c.APIKey)
+	c.Protocol = firstNonEmpty(os.Getenv("DO_API"), c.Protocol, "chat")
 	return c
 }
 
@@ -229,6 +317,10 @@ func (c *LLMClient) applyPreset() {
 	c.BaseURL = p.BaseURL
 	c.APIKey = p.APIKey
 	c.Model = p.Model
+	c.Protocol = p.Protocol
+	if c.Protocol == "" {
+		c.Protocol = "chat"
+	}
 }
 
 // cyclePreset rotates the active preset by delta (+1 forward, -1 backward),
@@ -285,22 +377,21 @@ func (c *LLMClient) CompletePlain(ctx context.Context, messages []Message, onRea
 }
 
 func (c *LLMClient) complete(ctx context.Context, messages []Message, tools []Tool, onReasoning func(string)) (Message, *Usage, error) {
-	body, err := json.Marshal(completionRequest{
-		Model:    c.Model,
-		Messages: messages,
-		Tools:    tools,
-		Stream:   true,
-		StreamOptions: struct {
-			IncludeUsage bool `json:"include_usage"`
-		}{IncludeUsage: true},
-	})
-	if err != nil {
-		return Message{}, nil, err
+	switch c.Protocol {
+	case "responses":
+		return c.completeResponses(ctx, messages, tools, onReasoning)
+	default: // "chat" and any unknown value
+		return c.completeChat(ctx, messages, tools, onReasoning)
 	}
+}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", c.BaseURL+"/chat/completions", bytes.NewReader(body))
+// doRequest posts body to baseURL+path with the shared headers every provider
+// expects: API key, JSON body, SSE streaming, client attribution, and the
+// OpenCode Go session header. Returns the response (caller drains/closes it).
+func (c *LLMClient) doRequest(ctx context.Context, path string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, "POST", c.BaseURL+path, bytes.NewReader(body))
 	if err != nil {
-		return Message{}, nil, err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
@@ -316,8 +407,24 @@ func (c *LLMClient) complete(ctx context.Context, messages []Message, tools []To
 	if c.SessionID != "" {
 		req.Header.Set("x-opencode-session", c.SessionID)
 	}
+	return c.HTTP.Do(req)
+}
 
-	resp, err := c.HTTP.Do(req)
+func (c *LLMClient) completeChat(ctx context.Context, messages []Message, tools []Tool, onReasoning func(string)) (Message, *Usage, error) {
+	body, err := json.Marshal(completionRequest{
+		Model:    c.Model,
+		Messages: messages,
+		Tools:    tools,
+		Stream:   true,
+		StreamOptions: struct {
+			IncludeUsage bool `json:"include_usage"`
+		}{IncludeUsage: true},
+	})
+	if err != nil {
+		return Message{}, nil, err
+	}
+
+	resp, err := c.doRequest(ctx, "/chat/completions", body)
 	if err != nil {
 		return Message{}, nil, err
 	}
@@ -395,6 +502,214 @@ func (c *LLMClient) complete(ctx context.Context, messages []Message, tools []To
 	}
 	for _, idx := range order {
 		msg.ToolCalls = append(msg.ToolCalls, *toolCallsByIndex[idx])
+	}
+	return msg, usage, nil
+}
+
+// splitSystem splits the leading system message (do's canonical conversation
+// always starts with one) from the rest. Returns (system, others).
+func splitSystem(messages []Message) (string, []Message) {
+	if len(messages) > 0 && messages[0].Role == "system" {
+		return messages[0].Content, messages[1:]
+	}
+	return "", messages
+}
+
+// responsesCallID maps a stored tool-call id to the id of a function_call
+// input item: the API requires those to start with "fc_". The call_id (which
+// pairs a function_call with its function_call_output) is always the raw
+// stored id. Deterministic, so the same call maps to the same wire id.
+func responsesCallID(stored string) string {
+	if strings.HasPrefix(stored, "fc_") {
+		return stored
+	}
+	return "fc_" + stored
+}
+
+// responsesInput converts canonical messages to Responses API input items,
+// in order. System messages are skipped (handled via the instructions field);
+// assistant tool calls become top-level function_call items; tool results
+// become function_call_output items; everything else is a plain message item.
+func responsesInput(messages []Message) []any {
+	var items []any
+	for _, m := range messages {
+		switch m.Role {
+		case "user":
+			items = append(items, responsesInputMessage{
+				Type: "message",
+				Role: "user",
+				Content: []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				}{{Type: "input_text", Text: m.Content}},
+			})
+		case "assistant":
+			if m.Content != "" {
+				items = append(items, responsesInputMessage{
+					Type: "message",
+					Role: "assistant",
+					Content: []struct {
+						Type string `json:"type"`
+						Text string `json:"text"`
+					}{{Type: "output_text", Text: m.Content}},
+				})
+			}
+			for _, tc := range m.ToolCalls {
+				items = append(items, responsesToolCall{
+					Type:      "function_call",
+					ID:        responsesCallID(tc.ID),
+					CallID:    tc.ID, // raw call id; the pairing key for outputs
+					Name:      tc.Function.Name,
+					Arguments: tc.Function.Arguments,
+				})
+			}
+		case "tool":
+			items = append(items, responsesToolOutput{
+				Type:   "function_call_output",
+				CallID: m.ToolCallID, // must match the raw call id of the function_call
+				Output: m.Content,
+			})
+		}
+	}
+	return items
+}
+
+// responsesTools converts canonical tools() output to the Responses API shape
+// (name at the top level of the tool object).
+func responsesTools(tools []Tool) []any {
+	out := make([]any, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, responsesTool{
+			Type:        t.Type,
+			Name:        t.Function.Name,
+			Description: t.Function.Description,
+			Parameters:  t.Function.Parameters,
+		})
+	}
+	return out
+}
+
+// completeResponses drives the OpenAI Responses API (/responses) with tool
+// calling and streaming: a single-turn request whose events are parsed into
+// the same canonical Message/Usage contract completeChat produces. The system
+// message is sent as instructions; input items carry the rest of the
+// conversation. Assistant text streams in response.output_text.delta events;
+// tool calls are announced in response.output_item.added (name, call id), get
+// their arguments via response.function_call_arguments.delta (keyed by the
+// item's output index, since the delta events carry no id), and are finalized
+// in response.output_item.done.
+func (c *LLMClient) completeResponses(ctx context.Context, messages []Message, tools []Tool, onReasoning func(string)) (Message, *Usage, error) {
+	system, rest := splitSystem(messages)
+
+	body, err := json.Marshal(responsesRequest{
+		Model:        c.Model,
+		Instructions: system,
+		Input:        responsesInput(rest),
+		Tools:        responsesTools(tools),
+		Stream:       true,
+	})
+	if err != nil {
+		return Message{}, nil, err
+	}
+
+	resp, err := c.doRequest(ctx, "/responses", body)
+	if err != nil {
+		return Message{}, nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		raw, _ := io.ReadAll(resp.Body)
+		return Message{}, nil, fmt.Errorf("LLM request failed (%d): %s", resp.StatusCode, string(raw))
+	}
+
+	var msg Message
+	var usage *Usage
+	callByIndex := map[int]*ToolCall{} // output index → half-assembled tool call
+	var order []int                    // indices in stream order
+
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "[DONE]" {
+			break
+		}
+		var ev respStreamEvent
+		if err := json.Unmarshal([]byte(data), &ev); err != nil {
+			continue // skip malformed or unknown fields
+		}
+		switch ev.Type {
+		case "response.output_text.delta":
+			msg.Content += ev.Delta
+		case "response.output_item.added":
+			if ev.Item.Type == "function_call" && ev.Item.Name != "" {
+				call := &ToolCall{Type: "function"}
+				call.Function.Name = ev.Item.Name
+				callByIndex[ev.OutputIndex] = call
+				order = append(order, ev.OutputIndex)
+			}
+		case "response.function_call_arguments.delta":
+			call := callByIndex[ev.OutputIndex]
+			if call == nil {
+				call = &ToolCall{Type: "function"}
+				callByIndex[ev.OutputIndex] = call
+			}
+			call.Function.Arguments += ev.Delta
+		case "response.output_item.done":
+			if ev.Item.Type == "function_call" && ev.Item.Name != "" {
+				call := callByIndex[ev.OutputIndex]
+				if call == nil {
+					call = &ToolCall{Type: "function"}
+					callByIndex[ev.OutputIndex] = call
+					order = append(order, ev.OutputIndex)
+				}
+				// ID is the raw call_id: runAgent uses it as the tool result's
+				// ToolCallID, and the next request pairs output items by it.
+				call.ID = ev.Item.CallID
+				if call.ID == "" {
+					call.ID = ev.Item.ID
+				}
+				call.Function.Name = ev.Item.Name
+				if ev.Item.Arguments != "" {
+					call.Function.Arguments = ev.Item.Arguments // full args, authoritative
+				}
+			}
+		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+			if onReasoning != nil && ev.Delta != "" {
+				onReasoning(ev.Delta)
+			}
+		case "response.completed":
+			if ev.Usage != nil {
+				usage = &Usage{
+					PromptTokens:     ev.Usage.InputTokens,
+					CompletionTokens: ev.Usage.OutputTokens,
+					TotalTokens:      ev.Usage.TotalTokens,
+				}
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return Message{}, nil, err
+	}
+
+	if msg.Role == "" {
+		msg.Role = "assistant"
+	}
+	// Tool calls in stream order. The dedupe guard handles parallel calls
+	// (distinct indices) and the add→done sequence for a single call.
+	seen := map[string]bool{}
+	for _, idx := range order {
+		call := callByIndex[idx]
+		if call == nil || call.ID == "" || seen[call.ID] {
+			continue
+		}
+		seen[call.ID] = true
+		msg.ToolCalls = append(msg.ToolCalls, *call)
 	}
 	return msg, usage, nil
 }
