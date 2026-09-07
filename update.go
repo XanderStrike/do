@@ -201,7 +201,7 @@ func buildGOARM() string {
 // build, or already up to date). The check timestamp is written on every
 // completed attempt so a failure doesn't re-trigger on every launch.
 func autoUpdate() (string, error) {
-	if os.Getenv("DO_NO_UPDATE_CHECK") != "" || version == "dev" || isSymlinkedExecutable() {
+	if version == "dev" || isSymlinkedExecutable() {
 		return "", nil
 	}
 	stateFile := updateCheckPath()

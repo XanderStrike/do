@@ -40,7 +40,6 @@ list of presets, cycled in the TUI with Opt+←/→:
 ```
 
 `${VAR}` values expand from the environment, so keys can stay in the shell env.
-The `DO_BASE_URL`, `DO_API_KEY`, `DO_MODEL` env vars override the active preset.
 The active preset persists to the XDG state home and restores on launch.
 OpenCode Go chat-completions models use the IDs listed in README.md; `do` sends
 an explicit user agent and a stable `x-opencode-session` header per persisted

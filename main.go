@@ -178,7 +178,7 @@ Use the tools to inspect, edit, and run code to fulfill the user's request. Be c
 Prefer reading files before editing. Prefer shell commands like ls, rg, git, jq to explore.
 When you make changes, summarize what you did briefly.
 
-Your model/provider is configured in ~/.config/do/config.json (or $XDG_CONFIG_HOME/do/config.json) as a list of presets: {"name", "base_url", "api_key", "model"} — ${VAR} expands from the environment, and DO_BASE_URL / DO_API_KEY / DO_MODEL override the active preset.`, cwd, time.Now().Format("2006-01-02 15:04:05 MST"))
+Your model/provider is configured in ~/.config/do/config.json (or $XDG_CONFIG_HOME/do/config.json) as a list of presets: {"name", "base_url", "api_key", "model"} — ${VAR} expands from the environment.`, cwd, time.Now().Format("2006-01-02 15:04:05 MST"))
 	if agentsContext != "" {
 		prompt += "\n\n" + agentsContext
 	}
@@ -1103,11 +1103,8 @@ func main() {
 		fmt.Fprintf(out, "  update   check for and install the latest release\n\n")
 		fmt.Fprintf(out, "Flags:\n")
 		flag.PrintDefaults()
-		fmt.Fprintf(out, "\nConfig (env overrides the config file):\n")
+		fmt.Fprintf(out, "\nConfig:\n")
 		fmt.Fprintf(out, "  $XDG_CONFIG_HOME/do/config.json  list of presets: {name, base_url, api_key, model} (default ~/.config/do/config.json)\n")
-		fmt.Fprintf(out, "  DO_BASE_URL  OpenAI-compatible API base URL (default: https://api.openai.com/v1)\n")
-		fmt.Fprintf(out, "  DO_API_KEY   API key for the endpoint\n")
-		fmt.Fprintf(out, "  DO_MODEL     model name to use (default: gpt-4o)\n")
 		fmt.Fprintf(out, "\nKeys:\n")
 		fmt.Fprintf(out, "  Tab             complete file path\n")
 		fmt.Fprintf(out, "  Opt+← / Opt+→   cycle model presets\n")

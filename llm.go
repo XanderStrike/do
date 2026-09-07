@@ -3,8 +3,7 @@ package main
 // Minimal OpenAI-compatible chat completions client with tool calling and
 // streaming. Works with OpenAI, OpenRouter, local servers (Ollama, LM Studio),
 // etc. Configure via $XDG_CONFIG_HOME/do/config.json as a list of presets
-// (base_url, api_key, model, name) or env: DO_BASE_URL, DO_API_KEY, DO_MODEL.
-// Env wins over the active preset, which wins over the built-in defaults.
+// (base_url, api_key, model, name).
 // The active preset persists to the XDG state home and is restored on launch;
 // the TUI cycles presets with Opt+←/→.
 
@@ -284,7 +283,11 @@ func loadActivePreset() string {
 func newLLMClient() *LLMClient {
 	c := &LLMClient{HTTP: &http.Client{Timeout: 5 * time.Minute}}
 
-	// Start from the persisted active preset, else the first one.
+	// Start from the built-in defaults, then the persisted active preset
+	// (else the first one).
+	c.BaseURL = "https://api.openai.com/v1"
+	c.Model = "gpt-4o"
+	c.Protocol = "chat"
 	c.presets = loadPresets()
 	if len(c.presets) > 0 {
 		active := loadActivePreset()
@@ -298,13 +301,6 @@ func newLLMClient() *LLMClient {
 		}
 		c.applyPreset()
 	}
-
-	// Env overrides the active preset (construction-time only; cycling between
-	// presets applies the preset wholesale — an explicit user choice).
-	c.BaseURL = firstNonEmpty(os.Getenv("DO_BASE_URL"), c.BaseURL, "https://api.openai.com/v1")
-	c.Model = firstNonEmpty(os.Getenv("DO_MODEL"), c.Model, "gpt-4o")
-	c.APIKey = firstNonEmpty(os.Getenv("DO_API_KEY"), c.APIKey)
-	c.Protocol = firstNonEmpty(os.Getenv("DO_API"), c.Protocol, "chat")
 	return c
 }
 
@@ -349,15 +345,6 @@ func (c *LLMClient) ModelLabel() string {
 		return c.Model + " (" + name + ")"
 	}
 	return c.Model
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 // CompleteStream sends the conversation as a streaming request with tool

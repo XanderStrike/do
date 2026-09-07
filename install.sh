@@ -81,8 +81,8 @@ mv "$TMPFILE" "$DEST"
 trap - EXIT
 
 # --- model config ------------------------------------------------------------
-# If there's no config file and no DO_* env overrides, collect the first
-# url/model/key interactively and write it to the XDG config home.
+# If there's no config file, collect the first url/model/key interactively
+# and write it to the XDG config home.
 
 XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${HOME}/.config}"
 CONFIG_DIR="${XDG_CONFIG_HOME}/do"
@@ -93,13 +93,13 @@ escape_json() {
     printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
-if [ -f "$CONFIG_FILE" ] || [ -n "$DO_BASE_URL" ] || [ -n "$DO_API_KEY" ] || [ -n "$DO_MODEL" ]; then
-    echo "model config: using existing config or env overrides"
+if [ -f "$CONFIG_FILE" ]; then
+    echo "model config: using existing config"
 elif [ ! -e /dev/tty ]; then
-    echo "no model config found — set DO_BASE_URL/DO_API_KEY/DO_MODEL or create ${CONFIG_FILE}"
+    echo "no model config found — create ${CONFIG_FILE}"
 else
     echo
-    echo "no model config found — let's set one up (or skip and use DO_BASE_URL/DO_API_KEY/DO_MODEL)."
+    echo "no model config found — let's set one up."
     # read from /dev/tty: when run as `curl ... | sh` stdin is the pipe,
     # not the terminal, so prompt on the tty directly.
     TTY=/dev/tty

@@ -27,7 +27,7 @@ curl -fsSL https://git.standke.dev/xanderstrike/do/raw/branch/main/install.sh | 
 ```
 
 Installs the latest release as `doit` in `~/.local/bin`. Run it again to upgrade.
-If no config file and no `DO_*` env vars exist, it'll ask for your url/model/key
+If no config file exists, it'll ask for your url/model/key
 and write `~/.config/do/config.json` for you.
 
 If you're not on my network and therefore don't have access to git.standke.dev then uh, you'll just have to build it yourself.
@@ -52,8 +52,7 @@ do version
 Local dev builds (`go build -o do`) are versioned "dev" and skip self-update —
 re-run the install script for those. Symlinked installs (e.g. `doit` →
 a source-checkout binary) are also skipped entirely: the symlink target is
-treated as locally managed, so self-update never touches it. Set
-`DO_NO_UPDATE_CHECK=1` to disable the startup check.
+treated as locally managed, so self-update never touches it.
 
 ## Configure
 
@@ -121,17 +120,14 @@ field on the preset to select the protocol (default is `"chat"`):
 
 The protocol applies to every request (tool calls, /compact) and carries no
 per-conversation state beyond what do already stores, so `gpt-5.6-luna` works
-like any other preset. The `DO_API` env var overrides it.
+like any other preset.
 
 `do` sends its own user agent and a stable `x-opencode-session` header for each
 persisted working-directory conversation, allowing OpenCode Go to optimize
 routing and prompt caching.
 
 The active preset persists to the XDG state home and is restored on next
-launch. The `DO_BASE_URL`, `DO_API_KEY`, and `DO_MODEL` env vars override the
-active preset — handy for pointing at a local server
-(`http://localhost:11434/v1` for Ollama, `http://localhost:1234/v1` for LM
-Studio) or switching providers on the fly.
+launch.
 
 ## AGENTS.md
 
