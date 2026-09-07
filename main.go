@@ -67,6 +67,10 @@ type model struct {
 	rewinding   int    // index into conv of the selected user message, -1 when off
 	rewindSaved string // textarea content to restore on cancel
 	branch      string // cached git branch, refreshed at turn end (see idle)
+
+	// modelNote is true while the last transcript block is a "↻ model" switch
+	// note, so consecutive switches rewrite it in place instead of stacking.
+	modelNote bool
 }
 
 // mdRenderer renders assistant markdown to ANSI. Word wrap is disabled here
@@ -456,6 +460,9 @@ func (m *model) inputTextareaHeight() int {
 
 func (m *model) appendBlock(s string) {
 	m.blocks = append(m.blocks, s)
+	// Anything landing in the transcript supersedes a pending model-switch
+	// note, so the next switch starts a fresh line again.
+	m.modelNote = false
 }
 
 // rebuildBlocks re-renders the viewport from conversation messages, skipping
@@ -657,14 +664,22 @@ func (m *model) tabComplete() {
 }
 
 // cyclePreset rotates the model/preset selection and shows a note in the
-// transcript so the switch is visible. No-op with fewer than two presets.
+// transcript so the switch is visible. Consecutive switches with no message
+// in between rewrite the previous note in place (single line) instead of
+// stacking one block per switch. No-op with fewer than two presets.
 func (m *model) cyclePreset(delta int) {
 	before := m.llm.ModelLabel()
 	m.llm.cyclePreset(delta)
-	if m.llm.ModelLabel() == before {
+	after := m.llm.ModelLabel()
+	if after == before {
 		return // no change (single preset)
 	}
-	m.appendBlock(dimStyle.Render("↻ " + m.llm.ModelLabel()))
+	if m.modelNote && len(m.blocks) > 0 {
+		m.blocks[len(m.blocks)-1] = dimStyle.Render("↻ " + after)
+	} else {
+		m.appendBlock(dimStyle.Render("↻ " + after))
+	}
+	m.modelNote = true
 	m.refreshViewport()
 }
 
