@@ -192,7 +192,8 @@ type LLMClient struct {
 // Preset is one provider/model entry from the config file: an optional name
 // (shown when cycling), an OpenAI-compatible base URL, an API key, the model
 // to use, and an optional API protocol ("chat" or "responses"; defaults to
-// "chat"). All fields are optional; empty ones fall back to defaults.
+// "chat"). base_url and model are required (api_key may be empty for keyless
+// local servers).
 type Preset struct {
 	Name     string `json:"name"`
 	BaseURL  string `json:"base_url"`
@@ -226,27 +227,36 @@ func configPath() string {
 	return filepath.Join(configDir(), "config.json")
 }
 
-// loadPresets reads the model presets from the XDG config home. A missing or
-// malformed file yields no presets. Values may contain ${VAR} references,
-// which are expanded from the environment so API keys can stay out of the
-// file.
-func loadPresets() []Preset {
+// loadPresets reads the model presets from the XDG config home. Values may
+// contain ${VAR} references, which are expanded from the environment so API
+// keys can stay out of the file. Returns an error when the file is missing,
+// malformed, or has no usable (base_url + model) presets.
+func loadPresets() ([]Preset, error) {
 	var cfg config
 	data, err := os.ReadFile(configPath())
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("no config file at %s — create one (see README.md)", configPath())
 	}
-	_ = json.Unmarshal(data, &cfg)
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("bad config file at %s: %w", configPath(), err)
+	}
 
-	presets := cfg.Presets
-	for i := range presets {
-		presets[i].Name = os.ExpandEnv(presets[i].Name)
-		presets[i].BaseURL = os.ExpandEnv(presets[i].BaseURL)
-		presets[i].APIKey = os.ExpandEnv(presets[i].APIKey)
-		presets[i].Model = os.ExpandEnv(presets[i].Model)
-		presets[i].Protocol = os.ExpandEnv(presets[i].Protocol)
+	var presets []Preset
+	for _, p := range cfg.Presets {
+		p.Name = os.ExpandEnv(p.Name)
+		p.BaseURL = os.ExpandEnv(p.BaseURL)
+		p.APIKey = os.ExpandEnv(p.APIKey)
+		p.Model = os.ExpandEnv(p.Model)
+		p.Protocol = os.ExpandEnv(p.Protocol)
+		if p.BaseURL == "" || p.Model == "" {
+			continue // skip presets missing base_url or model
+		}
+		presets = append(presets, p)
 	}
-	return presets
+	if len(presets) == 0 {
+		return nil, fmt.Errorf("no usable presets in %s — each needs a base_url and a model", configPath())
+	}
+	return presets, nil
 }
 
 // activePresetPath is where the name of the active preset is persisted, in the
@@ -280,28 +290,28 @@ func loadActivePreset() string {
 	return strings.TrimSpace(string(data))
 }
 
-func newLLMClient() *LLMClient {
+// newLLMClient builds a client from the config file presets, selecting the
+// persisted active preset (else the first one). It errors when the config is
+// missing or unusable — a config file is required.
+func newLLMClient() (*LLMClient, error) {
 	c := &LLMClient{HTTP: &http.Client{Timeout: 5 * time.Minute}}
 
-	// Start from the built-in defaults, then the persisted active preset
-	// (else the first one).
-	c.BaseURL = "https://api.openai.com/v1"
-	c.Model = "gpt-4o"
-	c.Protocol = "chat"
-	c.presets = loadPresets()
-	if len(c.presets) > 0 {
-		active := loadActivePreset()
-		for i, p := range c.presets {
-			// Match the model first. This handles duplicate preset names;
-			// matching the name remains compatible with older state files.
-			if (p.Model != "" && p.Model == active) || (p.Model == "" && p.Name == active) {
-				c.active = i
-				break
-			}
-		}
-		c.applyPreset()
+	presets, err := loadPresets()
+	if err != nil {
+		return nil, err
 	}
-	return c
+	c.presets = presets
+	active := loadActivePreset()
+	for i, p := range c.presets {
+		// Match the model first. This handles duplicate preset names;
+		// matching the name remains compatible with older state files.
+		if (p.Model != "" && p.Model == active) || (p.Model == "" && p.Name == active) {
+			c.active = i
+			break
+		}
+	}
+	c.applyPreset()
+	return c, nil
 }
 
 // applyPreset copies the active preset's fields onto the client.
@@ -330,7 +340,7 @@ func (c *LLMClient) cyclePreset(delta int) {
 	saveActivePreset(c.presets[c.active])
 }
 
-// activePresetName returns the active preset's name ("" for the default).
+// activePresetName returns the active preset's name ("" when unnamed).
 func (c *LLMClient) activePresetName() string {
 	if len(c.presets) == 0 || c.presets[c.active].Name == "" {
 		return ""
@@ -339,7 +349,7 @@ func (c *LLMClient) activePresetName() string {
 }
 
 // ModelLabel renders the model for the status bar, e.g. "glm-5.2 (z.ai)" when
-// the preset has a name, or just "gpt-4o" otherwise.
+// the preset has a name, or just the bare model otherwise.
 func (c *LLMClient) ModelLabel() string {
 	if name := c.activePresetName(); name != "" && name != c.Model {
 		return c.Model + " (" + name + ")"

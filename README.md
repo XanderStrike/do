@@ -79,10 +79,10 @@ as a list of presets you can cycle through with **Opt+← / Opt+→** in the TUI
 }
 ```
 
-Each preset needs an OpenAI-compatible `base_url`, an `api_key`, and a `model`;
-`name` is optional (shown in the status bar and on switch). `${VAR}` values are
-expanded from the environment, so keys can stay in your shell env. Omit fields
-to fall back to the defaults (`https://api.openai.com/v1`, `gpt-4o`).
+Each preset needs an OpenAI-compatible `base_url` and a `model`; `api_key`
+may be empty for keyless local servers. `name` is optional (shown in the
+status bar and on switch). `${VAR}` values are expanded from the environment,
+so keys can stay in your shell env.
 
 ### OpenCode Go
 

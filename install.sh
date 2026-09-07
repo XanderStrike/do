@@ -104,13 +104,19 @@ else
     # not the terminal, so prompt on the tty directly.
     TTY=/dev/tty
 
-    printf "base_url [https://api.openai.com/v1]: "
+    printf "base_url: "
     IFS= read -r BASE_URL < "$TTY"
-    [ -z "$BASE_URL" ] && BASE_URL="https://api.openai.com/v1"
+    while [ -z "$BASE_URL" ]; do
+        printf "base_url is required: "
+        IFS= read -r BASE_URL < "$TTY"
+    done
 
-    printf "model [gpt-4o]: "
+    printf "model: "
     IFS= read -r MODEL < "$TTY"
-    [ -z "$MODEL" ] && MODEL="gpt-4o"
+    while [ -z "$MODEL" ]; do
+        printf "model is required: "
+        IFS= read -r MODEL < "$TTY"
+    done
 
     printf "api_key: "
     stty -echo < "$TTY"

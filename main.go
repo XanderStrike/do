@@ -113,7 +113,7 @@ type thinkingDeltaMsg struct{ text string }
 type thinkingEndMsg struct{}
 type updateMsg struct{ text string } // self-update result from the startup check
 
-func initialModel() model {
+func initialModel() (model, error) {
 	cwd, _ := os.Getwd()
 
 	vp := viewport.New(80, 20)
@@ -131,7 +131,10 @@ func initialModel() model {
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 
-	llm := newLLMClient()
+	llm, err := newLLMClient()
+	if err != nil {
+		return model{}, err
+	}
 	llm.SessionID = newSessionID()
 	msgs := []Message{{Role: "system", Content: systemPrompt(cwd, loadAgentsContext(cwd))}}
 
@@ -160,7 +163,7 @@ func initialModel() model {
 		}
 	}
 
-	return m
+	return m, nil
 }
 
 func systemPrompt(cwd, agentsContext string) string {
@@ -1130,7 +1133,12 @@ func main() {
 		runCLI(strings.Join(args, " "))
 		return
 	}
-	prog = tea.NewProgram(initialModel(), tea.WithAltScreen(), tea.WithMouseCellMotion())
+	m, err := initialModel()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+	prog = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := prog.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
@@ -1142,7 +1150,11 @@ func main() {
 // the TUI. The session is saved on exit so it can be resumed later.
 func runCLI(prompt string) {
 	cwd, _ := os.Getwd()
-	llm := newLLMClient()
+	llm, err := newLLMClient()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
 	llm.SessionID = newSessionID()
 	msgs := []Message{{Role: "system", Content: systemPrompt(cwd, loadAgentsContext(cwd))}}
 	var totalUsage *Usage // session-wide totals (tokens + cost)
