@@ -4,19 +4,36 @@ package main
 // ~/.local/state), one file per working directory, resumes automatically.
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"time"
 )
 
 // sessionData is the persisted session format: conversation messages (sans
 // system prompt), plus session-wide totals (tokens + cost summed across all
 // requests).
 type sessionData struct {
-	Messages []Message `json:"messages"`
-	Total    *Usage    `json:"total,omitempty"`
+	Messages  []Message `json:"messages"`
+	Total     *Usage    `json:"total,omitempty"`
+	SessionID string    `json:"session_id,omitempty"`
+}
+
+// newSessionID creates an opaque stable identifier for one persisted
+// conversation. OpenCode Go accepts arbitrary session IDs.
+func newSessionID() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		// crypto/rand failure is exceptionally unlikely; the process still needs
+		// a usable identifier rather than silently disabling session affinity.
+		sum := sha256.Sum256([]byte(strconv.FormatInt(time.Now().UnixNano(), 10)))
+		return hex.EncodeToString(sum[:16])
+	}
+	return hex.EncodeToString(b)
 }
 
 // stateDir returns the do state directory under the XDG state home, honoring
@@ -46,7 +63,7 @@ func sessionPath(cwd string) string {
 // and the session-wide totals to the per-directory session file in the XDG
 // state home. Silently ignores errors — best-effort. No-op when ephemeral mode
 // is active.
-func saveSession(cwd string, conv *[]Message, total *Usage) {
+func saveSession(cwd string, conv *[]Message, total *Usage, sessionID string) {
 	if ephemeral {
 		return
 	}
@@ -54,8 +71,9 @@ func saveSession(cwd string, conv *[]Message, total *Usage) {
 		return
 	}
 	data, err := json.Marshal(sessionData{
-		Messages: (*conv)[1:],
-		Total:    total,
+		Messages:  (*conv)[1:],
+		Total:     total,
+		SessionID: sessionID,
 	})
 	if err != nil {
 		return
@@ -76,16 +94,16 @@ func saveSession(cwd string, conv *[]Message, total *Usage) {
 // loadSession reads the per-directory session file from the XDG state home.
 // Returns messages (without system prompt) and session-wide totals, or nil if
 // no session exists or it can't be parsed.
-func loadSession(cwd string) ([]Message, *Usage) {
+func loadSession(cwd string) ([]Message, *Usage, string) {
 	data, err := os.ReadFile(sessionPath(cwd))
 	if err != nil {
-		return nil, nil
+		return nil, nil, ""
 	}
 	var sd sessionData
 	if err := json.Unmarshal(data, &sd); err != nil {
-		return nil, nil
+		return nil, nil, ""
 	}
-	return trimForResume(sd.Messages), sd.Total
+	return trimForResume(sd.Messages), sd.Total, sd.SessionID
 }
 
 // trimForResume drops trailing messages that would leave the conversation in

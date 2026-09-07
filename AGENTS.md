@@ -30,16 +30,10 @@ list of presets, cycled in the TUI with Opt+←/→:
 {
   "presets": [
     {
-      "name": "deepseek",
-      "base_url": "https://api.deepseek.com",
-      "api_key": "${DEEPSEEK_API_KEY}",
-      "model": "deepseek-v4-flash"
-    },
-    {
-      "name": "z.ai",
-      "base_url": "https://api.z.ai/api/paas/v4",
-      "api_key": "${ZAI_API_KEY}",
-      "model": "glm-5.2"
+      "name": "OpenCode Go",
+      "base_url": "https://opencode.ai/zen/go/v1",
+      "api_key": "${OPENCODE_API_KEY}",
+      "model": "kimi-k3"
     }
   ]
 }
@@ -48,13 +42,16 @@ list of presets, cycled in the TUI with Opt+←/→:
 `${VAR}` values expand from the environment, so keys can stay in the shell env.
 The `DO_BASE_URL`, `DO_API_KEY`, `DO_MODEL` env vars override the active preset.
 The active preset persists to the XDG state home and restores on launch.
+OpenCode Go chat-completions models use the IDs listed in README.md; `do` sends
+an explicit user agent and a stable `x-opencode-session` header per persisted
+conversation.
 
 ## Layout
 
 | File      | Responsibility                                                       |
 |-----------|----------------------------------------------------------------------|
 | `main.go` | Bubble Tea TUI: viewport, textarea, spinner. The agent loop goroutine + system prompt. Also `runCLI` for non-interactive mode. |
-| `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. Loads model presets from `$XDG_CONFIG_HOME/do/config.json`; Opt+←/→ cycles them in the TUI. |
+| `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. Loads model presets from `$XDG_CONFIG_HOME/do/config.json`; Opt+←/→ cycles them in the TUI. Sends provider attribution and OpenCode Go session headers. |
 | `tools.go`| Tool JSON-schema definitions + `runTool` dispatch + `editFile` helper. |
 | `session.go` | Session persistence: saves conversation to the XDG state home, auto-resumes. |
 | `rewind.go` | Rewind: opt+↑/↓ step back/forward between user messages; edit in the textarea, Enter resubmits and discards the tail, Esc cancels. |

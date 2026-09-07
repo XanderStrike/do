@@ -98,9 +98,12 @@ type LLMClient struct {
 	BaseURL string
 	APIKey  string
 	Model   string
-	HTTP    *http.Client
-	presets []Preset // all configured presets (cycling rotates through these)
-	active  int      // index of the active preset
+	// SessionID is stable for the persisted conversation and is sent to
+	// providers that use it for routing and prompt caching.
+	SessionID string
+	HTTP      *http.Client
+	presets   []Preset // all configured presets (cycling rotates through these)
+	active    int      // index of the active preset
 }
 
 // Preset is one provider/model entry from the config file: an optional name
@@ -307,6 +310,12 @@ func (c *LLMClient) complete(ctx context.Context, messages []Message, tools []To
 	// App attribution headers (used by OpenRouter, ignored elsewhere).
 	req.Header.Set("HTTP-Referer", "https://github.com/xanderstrike/do")
 	req.Header.Set("X-OpenRouter-Title", "do")
+	// OpenCode Go uses these to identify the client and keep routing/cache
+	// affinity across requests in one conversation.
+	req.Header.Set("User-Agent", "do/"+version)
+	if c.SessionID != "" {
+		req.Header.Set("x-opencode-session", c.SessionID)
+	}
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {

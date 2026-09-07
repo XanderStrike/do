@@ -124,6 +124,7 @@ func initialModel() model {
 	sp.Spinner = spinner.Dot
 
 	llm := newLLMClient()
+	llm.SessionID = newSessionID()
 	msgs := []Message{{Role: "system", Content: systemPrompt(cwd, loadAgentsContext(cwd))}}
 
 	m := model{
@@ -140,9 +141,12 @@ func initialModel() model {
 
 	// Resume session from the XDG state home (unless --ephemeral).
 	if !ephemeral {
-		if prior, total := loadSession(cwd); len(prior) > 0 {
+		if prior, total, sessionID := loadSession(cwd); len(prior) > 0 {
 			msgs = append(msgs, prior...)
 			m.total = total
+			if sessionID != "" {
+				llm.SessionID = sessionID
+			}
 			m.rebuildBlocks(prior)
 			m.refreshViewport()
 		}
@@ -494,7 +498,7 @@ func (m *model) idle() {
 // save persists the current conversation and session totals. Called at turn
 // end (done/stop/err) and on submit.
 func (m *model) save() {
-	saveSession(m.cwd, m.conv, m.total)
+	saveSession(m.cwd, m.conv, m.total, m.llm.SessionID)
 }
 
 // turnEnd runs the common end-of-turn sequence: settle out of busy, clear (or
@@ -703,6 +707,7 @@ func (m *model) runCompact() {
 // prompt.
 func (m *model) resetSession() {
 	os.Remove(sessionPath(m.cwd))
+	m.llm.SessionID = newSessionID()
 	*m.conv = (*m.conv)[:1]
 	m.total = nil
 	m.blocks = nil
@@ -1105,18 +1110,22 @@ func main() {
 func runCLI(prompt string) {
 	cwd, _ := os.Getwd()
 	llm := newLLMClient()
+	llm.SessionID = newSessionID()
 	msgs := []Message{{Role: "system", Content: systemPrompt(cwd, loadAgentsContext(cwd))}}
 	var totalUsage *Usage // session-wide totals (tokens + cost)
 
 	if !ephemeral {
-		if prior, total := loadSession(cwd); len(prior) > 0 {
+		if prior, total, sessionID := loadSession(cwd); len(prior) > 0 {
 			msgs = append(msgs, prior...)
 			totalUsage = total
+			if sessionID != "" {
+				llm.SessionID = sessionID
+			}
 		}
 	}
 
 	msgs = append(msgs, Message{Role: "user", Content: prompt})
-	saveSession(cwd, &msgs, totalUsage)
+	saveSession(cwd, &msgs, totalUsage, llm.SessionID)
 
 	fmt.Println(dimStyle.Render("using model " + llm.Model))
 
@@ -1154,7 +1163,7 @@ func runCLI(prompt string) {
 	runAgent(send, llm, &msgs, cwd, ctx)
 
 	if !ephemeral {
-		saveSession(cwd, &msgs, totalUsage)
+		saveSession(cwd, &msgs, totalUsage, llm.SessionID)
 	}
 
 	// Same two metrics as the TUI status bar (see README "The status bar

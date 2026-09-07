@@ -13,7 +13,8 @@ Four tools, that's it:
 - `write_file(path, content)`
 - `shell(command)`
 
-Talks to any OpenAI-compatible chat completions endpoint (OpenAI, OpenRouter, Ollama, Z.ai, ...).
+Talks to any OpenAI-compatible chat completions endpoint (OpenAI, OpenRouter,
+Ollama, Z.ai, OpenCode Go, ...).
 
 ## Should I Use This?
 
@@ -84,6 +85,30 @@ Each preset needs an OpenAI-compatible `base_url`, an `api_key`, and a `model`;
 expanded from the environment, so keys can stay in your shell env. Omit fields
 to fall back to the defaults (`https://api.openai.com/v1`, `gpt-4o`).
 
+### OpenCode Go
+
+OpenCode Go uses the OpenAI-compatible chat-completions endpoint. Get an API key
+from [OpenCode authentication](https://opencode.ai/auth), export it as
+`OPENCODE_API_KEY`, and use this base URL:
+
+```json
+{
+  "name": "OpenCode Go - Kimi K3",
+  "base_url": "https://opencode.ai/zen/go/v1",
+  "api_key": "${OPENCODE_API_KEY}",
+  "model": "kimi-k3"
+}
+```
+
+The supported chat-completions model IDs are `glm-5.3-flash`, `glm-5.3`,
+`glm-5.2`, `glm-5.1`, `kimi-k3`, `kimi-k2.7-code`, `kimi-k2.6`, `longcat-2.0`,
+`deepseek-v4-pro`, `deepseek-v4-flash`, `deepseek-v4-flash-vision-exp`,
+`mimo-v2.5`, `mimo-v2.5-pro`, `hy4-preview`, `hy3`, and `omen-alpha`.
+
+`do` sends its own user agent and a stable `x-opencode-session` header for each
+persisted working-directory conversation, allowing OpenCode Go to optimize
+routing and prompt caching.
+
 The active preset persists to the XDG state home and is restored on next
 launch. The `DO_BASE_URL`, `DO_API_KEY`, and `DO_MODEL` env vars override the
 active preset — handy for pointing at a local server
@@ -109,8 +134,9 @@ Output goes to stdout with the same styling. The session is saved just like inte
 ### Session
 
 Sessions auto-save to the XDG state home (default `~/.local/state/do`, one
-file per working directory) and resume on next launch in that directory. Delete
-the matching file to start fresh.
+file per working directory) and resume on next launch in that directory. Each
+session also stores its provider session ID. Delete the matching file to start
+fresh.
 
 ### Slash commands
 
