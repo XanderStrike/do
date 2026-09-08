@@ -229,16 +229,20 @@ func configPath() string {
 
 // loadPresets reads the model presets from the XDG config home. Values may
 // contain ${VAR} references, which are expanded from the environment so API
-// keys can stay out of the file. Returns an error when the file is missing,
-// malformed, or has no usable (base_url + model) presets.
-func loadPresets() ([]Preset, error) {
+// keys can stay out of the file. A config file is required: missing,
+// malformed, or unusable (no base_url + model) configs print an error and
+// exit — fail fast at launch.
+func loadPresets() []Preset {
+	path := configPath()
 	var cfg config
-	data, err := os.ReadFile(configPath())
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("no config file at %s — create one (see README.md)", configPath())
+		fmt.Fprintf(os.Stderr, "error: no config file at %s — create one (see README.md)\n", path)
+		os.Exit(1)
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("bad config file at %s: %w", configPath(), err)
+		fmt.Fprintf(os.Stderr, "error: bad config file at %s: %s\n", path, err)
+		os.Exit(1)
 	}
 
 	var presets []Preset
@@ -254,9 +258,10 @@ func loadPresets() ([]Preset, error) {
 		presets = append(presets, p)
 	}
 	if len(presets) == 0 {
-		return nil, fmt.Errorf("no usable presets in %s — each needs a base_url and a model", configPath())
+		fmt.Fprintf(os.Stderr, "error: no usable presets in %s — each needs a base_url and a model\n", path)
+		os.Exit(1)
 	}
-	return presets, nil
+	return presets
 }
 
 // activePresetPath is where the name of the active preset is persisted, in the
@@ -291,16 +296,12 @@ func loadActivePreset() string {
 }
 
 // newLLMClient builds a client from the config file presets, selecting the
-// persisted active preset (else the first one). It errors when the config is
-// missing or unusable — a config file is required.
-func newLLMClient() (*LLMClient, error) {
+// persisted active preset (else the first one). A config file is required —
+// loadPresets exits when it's missing or unusable.
+func newLLMClient() *LLMClient {
 	c := &LLMClient{HTTP: &http.Client{Timeout: 5 * time.Minute}}
 
-	presets, err := loadPresets()
-	if err != nil {
-		return nil, err
-	}
-	c.presets = presets
+	c.presets = loadPresets()
 	active := loadActivePreset()
 	for i, p := range c.presets {
 		// Match the model first. This handles duplicate preset names;
@@ -311,7 +312,7 @@ func newLLMClient() (*LLMClient, error) {
 		}
 	}
 	c.applyPreset()
-	return c, nil
+	return c
 }
 
 // applyPreset copies the active preset's fields onto the client.
