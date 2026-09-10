@@ -177,7 +177,7 @@ iTerm2 → Left Option = "Esc+".
 ## Layout
 
 ```
-┌─ status bar (do v0.9.1 - path (branch) - model - cost · ctx)
+┌─ status bar (do v0.9.1 - path (branch) - model - cost · ctx · go n/n/n%)
 ├─ viewport (conversation: you / assistant / tool calls / results)
 ├─ divider
 └─ textarea input
@@ -192,6 +192,8 @@ The status bar shows two metrics with different meanings:
   the next request will send. This is the number that tells you how full the
   model's context window is. (The session-summed token count would
   double-count the same history on every turn, since each request resends it.)
+- **go** — OpenCode Zen quota (rolling / weekly / monthly percent used), shown
+  only when the active preset's `base_url` is an OpenCode Zen Go endpoint.
 
 The context estimate uses the same conservative chars/4 heuristic as
 `/compact` and persists across session resumes.

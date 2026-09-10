@@ -74,6 +74,9 @@ type model struct {
 	// turnLimit is true after the agent hits the tool-loop limit; an empty
 	// Enter resumes the same conversation with a fresh loop.
 	turnLimit bool
+	// zen is the OpenCode Zen quota, shown in the status bar after ctx for
+	// Zen presets. Refreshed at startup, on preset switch, and at turn end.
+	zen *ZenUsage
 }
 
 // mdRenderer renders assistant markdown to ANSI. Word wrap is disabled here
@@ -112,6 +115,7 @@ type stopMsg struct{ note string } // user pressed Esc to stop generation
 type thinkingDeltaMsg struct{ text string }
 type thinkingEndMsg struct{}
 type updateMsg struct{ text string } // self-update result from the startup check
+type zenUsageMsg struct{ usage *ZenUsage }
 
 func initialModel() model {
 	cwd, _ := os.Getwd()
@@ -236,7 +240,24 @@ func loadAgentsContext(cwd string) string {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(textarea.Blink, m.spinner.Tick, tea.SetWindowTitle(windowTitle(m.cwd)), checkUpdateCmd())
+	return tea.Batch(textarea.Blink, m.spinner.Tick, tea.SetWindowTitle(windowTitle(m.cwd)), checkUpdateCmd(), m.zenUsageCmd())
+}
+
+// zenUsageCmd fetches OpenCode Zen quota for the active preset. Returns nil
+// (no fetch, no message) for non-Zen presets; failures are silent — the
+// status bar just keeps whatever it had.
+func (m *model) zenUsageCmd() tea.Cmd {
+	if !m.llm.IsZenGo() {
+		return nil
+	}
+	base, key := m.llm.BaseURL, m.llm.APIKey
+	return func() tea.Msg {
+		u, err := fetchZenUsage(base, key)
+		if err != nil || u == nil {
+			return nil
+		}
+		return zenUsageMsg{usage: u}
+	}
 }
 
 // checkUpdateCmd kicks off the (throttled) self-update check on TUI startup.
@@ -290,13 +311,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case tea.KeyLeft:
 			if msg.Alt && !m.busy {
-				m.cyclePreset(-1)
-				return m, nil
+				return m, m.cyclePreset(-1)
 			}
 		case tea.KeyRight:
 			if msg.Alt && !m.busy {
-				m.cyclePreset(1)
-				return m, nil
+				return m, m.cyclePreset(1)
 			}
 		case tea.KeyEsc:
 			if m.rewinding >= 0 {
@@ -379,6 +398,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refreshViewport()
 		}
 
+	case zenUsageMsg:
+		m.zen = msg.usage
+		// statusBar() renders every frame off cached state, so no refresh
+		// needed — the next tick picks it up.
+
 	case toolStartMsg:
 		m.appendBlock(toolStyle.Render("↳ "+msg.name+" ") + dimStyle.Render(truncateOneLine(msg.args)))
 		m.refreshViewport()
@@ -403,9 +427,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			msg.summarized, comma(msg.tokensBefore), comma(msg.tokensAfter))))
 		m.refreshViewportBottom()
 		m.turnEnd(false)
+		cmds = append(cmds, m.zenUsageCmd())
 
 	case doneMsg:
 		m.turnEnd(false)
+		cmds = append(cmds, m.zenUsageCmd())
 	case turnLimitMsg:
 		m.idle()
 		m.err = ""
@@ -419,6 +445,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refreshViewport()
 		}
 		m.turnEnd(false)
+		cmds = append(cmds, m.zenUsageCmd())
 	}
 
 	// Forward to textarea. Only forward non-key messages to the viewport —
@@ -681,13 +708,14 @@ func (m *model) tabComplete() {
 // cyclePreset rotates the model/preset selection and shows a note in the
 // transcript so the switch is visible. Consecutive switches with no message
 // in between rewrite the previous note in place (single line) instead of
-// stacking one block per switch. No-op with fewer than two presets.
-func (m *model) cyclePreset(delta int) {
+// stacking one block per switch. No-op with fewer than two presets. Returns
+// a quota-refresh command for Zen presets (nil otherwise).
+func (m *model) cyclePreset(delta int) tea.Cmd {
 	before := m.llm.ModelLabel()
 	m.llm.cyclePreset(delta)
 	after := m.llm.ModelLabel()
 	if after == before {
-		return // no change (single preset)
+		return nil // no change (single preset)
 	}
 	if m.modelNote && len(m.blocks) > 0 {
 		m.blocks[len(m.blocks)-1] = dimStyle.Render("↻ " + after)
@@ -696,6 +724,11 @@ func (m *model) cyclePreset(delta int) {
 	}
 	m.modelNote = true
 	m.refreshViewport()
+	if !m.llm.IsZenGo() {
+		m.zen = nil
+		return nil
+	}
+	return m.zenUsageCmd()
 }
 
 // runCommand dispatches "/" slash commands typed in the textarea. They never
@@ -910,6 +943,10 @@ func (m *model) statusBar() string {
 	}
 	if len(*m.conv) > 1 {
 		rest += fmt.Sprintf(" - %s ctx", comma(estimateConvTokens(*m.conv)))
+	}
+	// OpenCode Zen quota (rolling/weekly/monthly percent used), after ctx.
+	if m.llm.IsZenGo() && m.zen != nil {
+		rest += " - " + m.zen.Label()
 	}
 	if len(m.steering) > 0 {
 		rest += steerStyle.Render(fmt.Sprintf(" - %d queued", len(m.steering)))

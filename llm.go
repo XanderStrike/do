@@ -60,6 +60,66 @@ func addUsage(a, b *Usage) *Usage {
 	return a
 }
 
+// ZenUsageWindow is one quota window from the OpenCode Zen usage endpoint
+// (GET {base}/usage): percent consumed and when it resets.
+type ZenUsageWindow struct {
+	Status   string `json:"status"`
+	Percent  int    `json:"percent"`
+	ResetsAt string `json:"resetsAt"`
+}
+
+// ZenUsage mirrors GET {base}/usage → {"usage": {rolling, weekly, monthly}}.
+type ZenUsage struct {
+	Rolling ZenUsageWindow `json:"rolling"`
+	Weekly  ZenUsageWindow `json:"weekly"`
+	Monthly ZenUsageWindow `json:"monthly"`
+}
+
+// IsZenGo reports whether the active preset points at an OpenCode Zen
+// endpoint (base_url containing opencode.ai/zen), which serves /usage.
+func (c *LLMClient) IsZenGo() bool {
+	return strings.Contains(c.BaseURL, "opencode.ai/zen")
+}
+
+// Label renders quota for the status bar: rolling/weekly/monthly percent
+// consumed, e.g. "go 2/52/26%".
+func (z *ZenUsage) Label() string {
+	return fmt.Sprintf("go %d/%d/%d%%", z.Rolling.Percent, z.Weekly.Percent, z.Monthly.Percent)
+}
+
+// zenHTTP is the short-timeout client for the Zen usage fetch: quota is
+// status-bar garnish, not worth hanging a turn over.
+var zenHTTP = &http.Client{Timeout: 20 * time.Second}
+
+// fetchZenUsage GETs {baseURL}/usage with the preset API key. baseURL and
+// key are passed by value so the fetch goroutine never races preset cycling
+// mutating the client. Any failure is an error; the caller stays silent.
+func fetchZenUsage(baseURL, apiKey string) (*ZenUsage, error) {
+	req, err := http.NewRequest("GET", strings.TrimSuffix(baseURL, "/")+"/usage", nil)
+	if err != nil {
+		return nil, err
+	}
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+	resp, err := zenHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		raw, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("zen usage failed (%d): %s", resp.StatusCode, string(raw))
+	}
+	var out struct {
+		Usage ZenUsage `json:"usage"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, err
+	}
+	return &out.Usage, nil
+}
+
 type completionRequest struct {
 	Model         string    `json:"model"`
 	Messages      []Message `json:"messages"`
