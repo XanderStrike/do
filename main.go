@@ -60,6 +60,13 @@ type model struct {
 	cancel   context.CancelFunc // cancel the current agent turn (nil if idle)
 	thinking bool               // marquee visible (model emitting reasoning tokens)
 	thinkBuf string             // accumulated reasoning text (display only, not persisted)
+	// While a tool runs its transcript line shows an animated icon; runIcon
+	// is the frame index (-1 when idle). runBlock is the blocks index of the
+	// animated line; runName/runArgs let the frame tick re-render it.
+	runIcon  int
+	runBlock int
+	runName  string
+	runArgs  string
 
 	// Rewind state (see rewind.go): while rewinding >= 0 the transcript is
 	// rendered up to the selected user message and the textarea holds its
@@ -107,6 +114,8 @@ func renderMarkdown(s string) string {
 type assistantMsg struct{ text string }
 type toolStartMsg struct{ name, args string }
 type toolResultMsg struct{ name, args, result string }
+type toolDoneMsg struct{ name, args string } // tool finished; freeze its icon
+type runIconTickMsg struct{}                 // advance the running tool's icon
 type usageMsg struct{ usage *Usage }
 type errMsg struct{ err error }
 type doneMsg struct{}
@@ -149,6 +158,7 @@ func initialModel() model {
 		blocks:    []string{},
 		rewinding: -1,
 		branch:    gitBranch(cwd),
+		runIcon:   -1,
 	}
 
 	// Resume session from the XDG state home (unless --ephemeral).
@@ -404,8 +414,32 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// needed — the next tick picks it up.
 
 	case toolStartMsg:
-		m.appendBlock(toolStyle.Render("↳ "+msg.name+" ") + dimStyle.Render(truncateOneLine(msg.args)))
+		m.runIcon = 0
+		m.runBlock = len(m.blocks)
+		m.runName = msg.name
+		m.runArgs = msg.args
+		m.appendBlock(toolStyle.Render(renderRunIcon(true, 0)+" "+msg.name+" ") + dimStyle.Render(truncateOneLine(msg.args)))
 		m.refreshViewport()
+		cmds = append(cmds, m.runIconTick())
+
+	case toolDoneMsg:
+		m.runIcon = -1
+		m.runName, m.runArgs = "", ""
+		if m.runBlock < len(m.blocks) {
+			m.blocks[m.runBlock] = toolStyle.Render("✓ "+msg.name+" ") + dimStyle.Render(truncateOneLine(msg.args))
+		}
+		m.refreshViewport()
+
+	case runIconTickMsg:
+		if m.runIcon < 0 {
+			break // stray tick after the tool finished
+		}
+		m.runIcon++
+		if m.runBlock < len(m.blocks) {
+			m.blocks[m.runBlock] = toolStyle.Render(renderRunIcon(true, m.runIcon)+" "+m.runName+" ") + dimStyle.Render(truncateOneLine(m.runArgs))
+		}
+		m.refreshViewport()
+		cmds = append(cmds, m.runIconTick())
 
 	case toolResultMsg:
 		m.appendBlock(resultStyle.Render(indent(truncateLines(msg.result, maxResultLines))))
@@ -537,6 +571,8 @@ func (m *model) clearThinking() {
 func (m *model) idle() {
 	m.busy = false
 	m.cancel = nil
+	m.runIcon = -1
+	m.runName, m.runArgs = "", ""
 	m.clearThinking()
 	// A tool run during the turn may have checked out another branch;
 	// re-resolve here so the status bar picks it up. statusBar() renders on
@@ -841,6 +877,28 @@ var prog *tea.Program
 const maxTurns = 50
 const maxResultLines = 10 // cap tool result display in the viewport
 
+// runIconFrames is the animated icon shown next to a tool line while it runs;
+// on completion the line's icon becomes the static done frame (full block).
+// 120ms per frame keeps the tick cheap and the animation visible.
+var runIconFrames = []string{"⣀", "⣄", "⣤", "⣦", "⣶", "⣷", "⣿", "⣷", "⣶", "⣦", "⣤", "⣄"}
+
+// runIconTick advances the running tool line's icon one frame, if any.
+func (m *model) runIconTick() tea.Cmd {
+	if m.runIcon < 0 {
+		return nil
+	}
+	return tea.Tick(120*time.Millisecond, func(time.Time) tea.Msg { return runIconTickMsg{} })
+}
+
+// renderRunIcon returns the current tool-run icon, or the static done icon
+// when no tool is running.
+func renderRunIcon(run bool, frame int) string {
+	if run {
+		return runIconFrames[frame%len(runIconFrames)]
+	}
+	return "✓"
+}
+
 // runAgent loops: ask the LLM, execute any tool calls, repeat until the LLM
 // replies with plain text and no tool calls. Caps at maxTurns iterations.
 // Runs on a goroutine; safe because the `busy` flag serializes turns (the
@@ -889,6 +947,7 @@ func runAgent(send func(any), llm *LLMClient, conv *[]Message, cwd string, ctx c
 			}
 			send(toolStartMsg{name: tc.Function.Name, args: tc.Function.Arguments})
 			result := runTool(ctx, tc.Function.Name, tc.Function.Arguments)
+			send(toolDoneMsg{name: tc.Function.Name, args: tc.Function.Arguments})
 			send(toolResultMsg{name: tc.Function.Name, args: tc.Function.Arguments, result: result})
 			*conv = append(*conv, Message{
 				Role:       "tool",
@@ -1120,7 +1179,7 @@ func renderHistoryBlock(msg Message) string {
 			s += "\n" + renderMarkdown(msg.Content)
 		}
 		for _, tc := range msg.ToolCalls {
-			s += "\n" + toolStyle.Render("↳ "+tc.Function.Name+" ") + dimStyle.Render(truncateOneLine(tc.Function.Arguments))
+			s += "\n" + toolStyle.Render("✓ "+tc.Function.Name+" ") + dimStyle.Render(truncateOneLine(tc.Function.Arguments))
 		}
 		return s
 	case "tool":
@@ -1208,7 +1267,7 @@ func runCLI(prompt string) {
 				fmt.Println()
 			}
 		case toolStartMsg:
-			fmt.Println(toolStyle.Render("↳ "+v.name+" ") + dimStyle.Render(truncateOneLine(v.args)))
+			fmt.Println(toolStyle.Render("⣿ "+v.name+" ") + dimStyle.Render(truncateOneLine(v.args)))
 		case toolResultMsg:
 			fmt.Println(resultStyle.Render(indent(truncateLines(v.result, maxResultLines))))
 			fmt.Println()
