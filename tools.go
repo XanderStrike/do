@@ -313,7 +313,7 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 		if err := json.Unmarshal([]byte(argsJSON), &a); err != nil {
 			return "error parsing arguments: " + err.Error()
 		}
-		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "bash", "-c", a.Command)
 		// Put bash in its own process group and kill the whole group on
@@ -338,7 +338,7 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 			case ctx.Err() == context.Canceled:
 				msg = "command interrupted by user"
 			case ctx.Err() == context.DeadlineExceeded:
-				msg = "command timed out after 60s"
+				msg = "command timed out after 10m"
 			}
 			if s == "" {
 				return "error: " + msg
