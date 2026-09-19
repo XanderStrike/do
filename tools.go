@@ -203,13 +203,17 @@ func tools() []Tool {
 			Type: "function",
 			Function: Function{
 				Name:        "shell",
-				Description: "Run a shell command via `bash -c`. Returns combined stdout and stderr. Use for running programs, git, listing files, etc. Commands run in the working directory.",
+				Description: "Run a shell command via `bash -c`. Returns combined stdout and stderr. Use for running programs, git, listing files, etc. Commands run in the working directory. Commands are killed if they exceed timeout_seconds (default 60).",
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"command": map[string]any{
 							"type":        "string",
 							"description": "The shell command to execute.",
+						},
+						"timeout_seconds": map[string]any{
+							"type":        "integer",
+							"description": "How long to let the command run before killing it, in seconds (30-600). Defaults to 60. Keep this as short as the command actually needs; only reach for a long timeout (several minutes) for genuinely slow operations like large builds, installs, or test suites. Don't pad it speculatively.",
 						},
 					},
 					"required": []string{"command"},
@@ -308,12 +312,24 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 
 	case "shell":
 		var a struct {
-			Command string `json:"command"`
+			Command        string `json:"command"`
+			TimeoutSeconds int    `json:"timeout_seconds"`
 		}
 		if err := json.Unmarshal([]byte(argsJSON), &a); err != nil {
 			return "error parsing arguments: " + err.Error()
 		}
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		timeout := 60 * time.Second
+		if a.TimeoutSeconds != 0 {
+			secs := a.TimeoutSeconds
+			if secs < 30 {
+				secs = 30
+			}
+			if secs > 600 {
+				secs = 600
+			}
+			timeout = time.Duration(secs) * time.Second
+		}
+		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "bash", "-c", a.Command)
 		// Put bash in its own process group and kill the whole group on
@@ -338,7 +354,7 @@ func runTool(ctx context.Context, name, argsJSON string) string {
 			case ctx.Err() == context.Canceled:
 				msg = "command interrupted by user"
 			case ctx.Err() == context.DeadlineExceeded:
-				msg = "command timed out after 10m"
+				msg = fmt.Sprintf("command timed out after %ds", int(timeout.Seconds()))
 			}
 			if s == "" {
 				return "error: " + msg
