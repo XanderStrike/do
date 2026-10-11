@@ -116,6 +116,11 @@ That's the whole codebase — seven files, ~2,700 LOC. Keep it minimal.
   relax it without reason.
 - Esc stops generation when busy (mid-turn), or quits when idle. Ctrl+C always
   force-quits immediately.
+- Thinking-mode models (DeepSeek/Kimi) reject a replayed conversation with a
+  400 unless the assistant's `reasoning_content` is sent back verbatim once a
+  tool call has occurred. `Message` carries `reasoning`/`reasoning_content`
+  and both the chat and responses paths round-trip them (see llm.go). Don't
+  drop them as "display-only".
 
 ## Things you might be asked to do
 

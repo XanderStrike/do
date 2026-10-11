@@ -26,6 +26,14 @@ type Message struct {
 	Content    string     `json:"content,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
+	// Reasoning/reasoning_content carry the model's chain-of-thought. They are
+	// display-only for most providers, but DeepSeek/Kimi thinking-mode models
+	// reject a replayed conversation (400) unless the assistant's reasoning is
+	// sent back verbatim once a tool call has occurred, so they're persisted
+	// and round-tripped. reasoning_content is DeepSeek's field; reasoning is
+	// OpenRouter's. Kept separate to replay each under its original name.
+	Reasoning        string `json:"reasoning,omitempty"`
+	ReasoningContent string `json:"reasoning_content,omitempty"`
 }
 
 type ToolCall struct {
@@ -518,11 +526,17 @@ func (c *LLMClient) completeChat(ctx context.Context, messages []Message, tools 
 		}
 		for _, choice := range chunk.Choices {
 			d := choice.Delta
-			if onReasoning != nil {
-				if d.Reasoning != "" {
+			// Accumulate reasoning so it can be replayed (see Message); it's
+			// also streamed to onReasoning for the thinking marquee.
+			if d.Reasoning != "" {
+				msg.Reasoning += d.Reasoning
+				if onReasoning != nil {
 					onReasoning(d.Reasoning)
 				}
-				if d.ReasoningContent != "" {
+			}
+			if d.ReasoningContent != "" {
+				msg.ReasoningContent += d.ReasoningContent
+				if onReasoning != nil {
 					onReasoning(d.ReasoningContent)
 				}
 			}
