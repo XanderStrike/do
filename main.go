@@ -82,7 +82,8 @@ type model struct {
 	// Enter resumes the same conversation with a fresh loop.
 	turnLimit bool
 	// zen is the OpenCode Zen quota, shown in the status bar after ctx for
-	// Zen presets. Refreshed at startup, on preset switch, and at turn end.
+	// Zen presets. Refreshed at startup, on preset switch, at turn end, and
+	// periodically while a turn runs (so long tasks see it move).
 	zen *ZenUsage
 }
 
@@ -125,6 +126,7 @@ type thinkingDeltaMsg struct{ text string }
 type thinkingEndMsg struct{}
 type updateMsg struct{ text string } // self-update result from the startup check
 type zenUsageMsg struct{ usage *ZenUsage }
+type zenTickMsg struct{} // periodic Zen quota refresh while a turn runs
 
 func initialModel() model {
 	cwd, _ := os.Getwd()
@@ -250,7 +252,18 @@ func loadAgentsContext(cwd string) string {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(textarea.Blink, m.spinner.Tick, tea.SetWindowTitle(windowTitle(m.cwd)), checkUpdateCmd(), m.zenUsageCmd())
+	return tea.Batch(textarea.Blink, m.spinner.Tick, tea.SetWindowTitle(windowTitle(m.cwd)), checkUpdateCmd(), m.zenUsageCmd(), m.zenTickCmd())
+}
+
+// zenRefreshInterval is how often the Zen quota refreshes during a long turn.
+const zenRefreshInterval = 60 * time.Second
+
+// zenTickCmd schedules the next periodic Zen quota refresh. It always
+// reschedules (so it survives a mid-session switch to a Zen preset); the
+// handler decides whether to fetch. Like the spinner tick, it runs for the
+// life of the program — a 60s timer is cheap and keeps things simple.
+func (m *model) zenTickCmd() tea.Cmd {
+	return tea.Tick(zenRefreshInterval, func(time.Time) tea.Msg { return zenTickMsg{} })
 }
 
 // zenUsageCmd fetches OpenCode Zen quota for the active preset. Returns nil
@@ -412,6 +425,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.zen = msg.usage
 		// statusBar() renders every frame off cached state, so no refresh
 		// needed — the next tick picks it up.
+
+	case zenTickMsg:
+		// Refresh quota mid-turn so it moves during long tasks; idle turns
+		// catch up at turn end. Reschedule unconditionally.
+		if m.busy && m.llm.IsZenGo() {
+			cmds = append(cmds, m.zenUsageCmd())
+		}
+		cmds = append(cmds, m.zenTickCmd())
 
 	case toolStartMsg:
 		m.runIcon = 0
