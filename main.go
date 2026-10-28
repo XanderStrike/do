@@ -74,6 +74,10 @@ type model struct {
 	rewinding   int    // index into conv of the selected user message, -1 when off
 	rewindSaved string // textarea content to restore on cancel
 	branch      string // cached git branch, refreshed at turn end (see idle)
+	// lastActivity is when this session last saw a turn (wall clock, not
+	// monotonic — a laptop sleep should count as a gap). One long gap gets one
+	// synthetic note in the conversation; see gapNote in session.go.
+	lastActivity time.Time
 
 	// modelNote is true while the last transcript block is a "↻ model" switch
 	// note, so consecutive switches rewrite it in place instead of stacking.
@@ -161,6 +165,8 @@ func initialModel() model {
 		rewinding: -1,
 		branch:    gitBranch(cwd),
 		runIcon:   -1,
+
+		lastActivity: time.Now(),
 	}
 
 	// Resume session from the XDG state home (unless --ephemeral).
@@ -170,6 +176,9 @@ func initialModel() model {
 			m.total = total
 			if sessionID != "" {
 				llm.SessionID = sessionID
+			}
+			if _, mod, ok := sessionAge(cwd); ok {
+				m.lastActivity = mod
 			}
 			m.rebuildBlocks(prior)
 			m.refreshViewport()
@@ -599,6 +608,7 @@ func (m *model) idle() {
 	// re-resolve here so the status bar picks it up. statusBar() renders on
 	// every frame, so it reads the cached m.branch instead of spawning git.
 	m.branch = gitBranch(m.cwd)
+	m.lastActivity = time.Now()
 }
 
 // save persists the current conversation and session totals. Called at turn
@@ -882,6 +892,15 @@ func (m *model) submit(input string) {
 	m.turnLimit = false
 	m.busy = true
 	m.err = ""
+	// If the session sat idle long enough that the model's earlier view of the
+	// tree is likely stale, say so as a synthetic user message right before the
+	// real prompt (strongest position the model will actually weight). It's
+	// stored in history and rendered as a dim status line, not a user turn.
+	if note := gapNote(m.lastActivity, time.Now()); note != "" {
+		*m.conv = append(*m.conv, Message{Role: "user", Content: note})
+		m.appendBlock(renderGapNote(note))
+	}
+	m.lastActivity = time.Now()
 	*m.conv = append(*m.conv, Message{Role: "user", Content: input})
 	m.save()
 	m.appendBlock(userStyle.Render("● you") + "\n" + input)
@@ -1189,6 +1208,9 @@ func truncateLines(s string, n int) string {
 func renderHistoryBlock(msg Message) string {
 	switch msg.Role {
 	case "user":
+		if strings.HasPrefix(msg.Content, gapNotePrefix) {
+			return renderGapNote(msg.Content)
+		}
 		if strings.HasPrefix(msg.Content, compactMarker) {
 			body := strings.TrimPrefix(msg.Content, compactMarker)
 			return dimStyle.Render("↳ compacted") + "\n" + resultStyle.Render(strings.TrimSpace(body))
@@ -1208,6 +1230,14 @@ func renderHistoryBlock(msg Message) string {
 	default:
 		return ""
 	}
+}
+
+// renderGapNote draws the synthetic long-pause note (see gapNote in
+// session.go) as a dim status line. The conversation still carries the note
+// verbatim for the model; only the transcript presentation differs.
+func renderGapNote(content string) string {
+	body := strings.TrimSuffix(strings.TrimPrefix(content, "["), "]")
+	return dimStyle.Render("⏳ " + body)
 }
 
 func main() {
@@ -1263,6 +1293,7 @@ func runCLI(prompt string) {
 	llm.SessionID = newSessionID()
 	msgs := []Message{{Role: "system", Content: systemPrompt(cwd, loadAgentsContext(cwd))}}
 	var totalUsage *Usage // session-wide totals (tokens + cost)
+	last := time.Now()    // last activity; replaced by the session mtime on resume
 
 	if !ephemeral {
 		if prior, total, sessionID := loadSession(cwd); len(prior) > 0 {
@@ -1271,7 +1302,17 @@ func runCLI(prompt string) {
 			if sessionID != "" {
 				llm.SessionID = sessionID
 			}
+			if _, mod, ok := sessionAge(cwd); ok {
+				last = mod
+			}
 		}
+	}
+
+	// Same long-pause note the TUI injects (see gapNote), printed so CLI output
+	// explains why the model suddenly re-reads things it already knew.
+	if note := gapNote(last, time.Now()); note != "" {
+		msgs = append(msgs, Message{Role: "user", Content: note})
+		fmt.Println(renderGapNote(note))
 	}
 
 	msgs = append(msgs, Message{Role: "user", Content: prompt})

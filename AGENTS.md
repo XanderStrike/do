@@ -52,7 +52,7 @@ conversation.
 | `main.go` | Bubble Tea TUI: viewport, textarea, spinner. The agent loop goroutine + system prompt. Also `runCLI` for non-interactive mode. |
 | `llm.go`  | HTTP client for `/chat/completions` with tool calling and streaming. `LLMClient`, `Message`, `ToolCall` types. Loads model presets from `$XDG_CONFIG_HOME/do/config.json`; Opt+←/→ cycles them in the TUI. Sends provider attribution and OpenCode Go session headers. |
 | `tools.go`| Tool JSON-schema definitions + `runTool` dispatch + `editFile` helper. |
-| `session.go` | Session persistence: saves conversation to the XDG state home, auto-resumes. |
+| `session.go` | Session persistence: saves conversation to the XDG state home, auto-resumes, and injects a "session resumed after …" note when the previous turn was hours/days ago. |
 | `rewind.go` | Rewind: opt+↑/↓ step back/forward between user messages; edit in the textarea, Enter resubmits and discards the tail, Esc cancels. |
 | `compact.go` | `/compact` slash command: keeps the recent tail within a token budget, summarizes the older history with a no-tools LLM call (inspired by pi's compaction.ts, but rudimentary). |
 | `update.go` | Self-update: embedded version, Gitea release check, atomic binary replacement. |
@@ -116,6 +116,10 @@ That's the whole codebase — seven files, ~2,700 LOC. Keep it minimal.
   relax it without reason.
 - Esc stops generation when busy (mid-turn), or quits when idle. Ctrl+C always
   force-quits immediately.
+- Long-pause notes (`gapNote` in session.go) use wall-clock time: `lastActivity`
+  is set in `idle`/`submit`, and the fallback is the session file's mtime.
+  Don't measure in-process gaps with a monotonic reading — on darwin that clock
+  stops while the laptop sleeps.
 - Thinking-mode models (DeepSeek/Kimi) reject a replayed conversation with a
   400 unless the assistant's `reasoning_content` is sent back verbatim once a
   tool call has occurred. `Message` carries `reasoning`/`reasoning_content`

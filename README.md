@@ -152,6 +152,12 @@ file per working directory) and resume on next launch in that directory. Each
 session also stores its provider session ID. Delete the matching file to start
 fresh.
 
+When a session has been idle for more than 30 minutes (measured from the
+session file's mtime, so it also works after a restart), the next prompt is
+preceded by a synthetic note telling the model how long the gap was and that
+its earlier view of the directory may be stale. It shows up in the transcript as
+a dim `⏳ session resumed after …` line.
+
 ### Slash commands
 
 Type `/` in the TUI to run a local command instead of prompting the model:

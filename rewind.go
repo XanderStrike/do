@@ -11,12 +11,15 @@ import (
 )
 
 // rewindTargets returns the indices into conv of rewindable user messages —
-// any "user" role message that isn't a compaction summary. Interrupted-turn
-// notes count: retrying from one is a common reason to rewind.
+// any "user" role message that isn't a compaction summary or a synthetic
+// long-pause note. Interrupted-turn notes count: retrying from one is a common
+// reason to rewind.
 func rewindTargets(conv []Message) []int {
 	var out []int
 	for i, msg := range conv {
-		if msg.Role == "user" && !strings.HasPrefix(msg.Content, compactMarker) {
+		if msg.Role == "user" &&
+			!strings.HasPrefix(msg.Content, compactMarker) &&
+			!strings.HasPrefix(msg.Content, gapNotePrefix) {
 			out = append(out, i)
 		}
 	}
