@@ -842,6 +842,9 @@ func (m *model) resetSession() {
 	m.total = nil
 	m.blocks = nil
 	m.steering = nil
+	// A fresh session starts fresh: don't carry the pre-reset idle gap into the
+	// next prompt's gap note.
+	m.lastActivity = time.Now()
 	m.refreshViewport()
 }
 
@@ -896,7 +899,9 @@ func (m *model) submit(input string) {
 	// tree is likely stale, say so as a synthetic user message right before the
 	// real prompt (strongest position the model will actually weight). It's
 	// stored in history and rendered as a dim status line, not a user turn.
-	if note := gapNote(m.lastActivity, time.Now()); note != "" {
+	// A cleared session (Ctrl+L) has only the system prompt left, so there's
+	// nothing to be stale — no note.
+	if note := gapNote(m.lastActivity, time.Now()); note != "" && len(*m.conv) > 1 {
 		*m.conv = append(*m.conv, Message{Role: "user", Content: note})
 		m.appendBlock(renderGapNote(note))
 	}
