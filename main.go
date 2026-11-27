@@ -82,9 +82,6 @@ type model struct {
 	// modelNote is true while the last transcript block is a "↻ model" switch
 	// note, so consecutive switches rewrite it in place instead of stacking.
 	modelNote bool
-	// turnLimit is true after the agent hits the tool-loop limit; an empty
-	// Enter resumes the same conversation with a fresh loop.
-	turnLimit bool
 	// zen is the OpenCode Zen quota, shown in the status bar after ctx for
 	// Zen presets. Refreshed at startup, on preset switch, at turn end, and
 	// periodically while a turn runs (so long tasks see it move).
@@ -124,7 +121,6 @@ type runIconTickMsg struct{}                 // advance the running tool's icon
 type usageMsg struct{ usage *Usage }
 type errMsg struct{ err error }
 type doneMsg struct{}
-type turnLimitMsg struct{}
 type stopMsg struct{ note string } // user pressed Esc to stop generation
 type thinkingDeltaMsg struct{ text string }
 type thinkingEndMsg struct{}
@@ -369,10 +365,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
-			if m.turnLimit && strings.TrimSpace(m.ta.Value()) == "" {
-				m.submitContinuation()
-				return m, nil
-			}
 			if m.ta.Value() != "" {
 				input := strings.TrimSpace(m.ta.Value())
 				m.ta.Reset()
@@ -496,13 +488,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case doneMsg:
 		m.turnEnd(false)
 		cmds = append(cmds, m.zenUsageCmd())
-	case turnLimitMsg:
-		m.idle()
-		m.err = ""
-		m.turnLimit = true
-		m.appendBlock(dimStyle.Render(fmt.Sprintf("turn limit (%d) reached — press Enter to continue, or type a message", maxTurns)))
-		m.refreshViewport()
-		m.save()
 	case stopMsg:
 		if msg.note != "" {
 			m.appendBlock(dimStyle.Render(msg.note))
@@ -886,13 +871,7 @@ func (m *model) setViewportContent(gotoBottom bool) {
 // in place; this is safe because Update holds an addressable local m and
 // returns it immediately after, so the mutations propagate back to the
 // framework. The same goes for the other pointer-receiver helpers below.
-func (m *model) submitContinuation() {
-	m.ta.Reset()
-	m.submit("Continue.")
-}
-
 func (m *model) submit(input string) {
-	m.turnLimit = false
 	m.busy = true
 	m.err = ""
 	// If the session sat idle long enough that the model's earlier view of the
@@ -919,7 +898,6 @@ func (m *model) submit(input string) {
 
 var prog *tea.Program
 
-const maxTurns = 50
 const maxResultLines = 10 // cap tool result display in the viewport
 
 // runIconFrames is the animated icon shown next to a tool line while it runs;
@@ -945,14 +923,15 @@ func renderRunIcon(run bool, frame int) string {
 }
 
 // runAgent loops: ask the LLM, execute any tool calls, repeat until the LLM
-// replies with plain text and no tool calls. Caps at maxTurns iterations.
+// replies with plain text and no tool calls. There is no iteration cap — the
+// user can stop a runaway turn with Esc.
 // Runs on a goroutine; safe because the `busy` flag serializes turns (the
 // TUI won't submit another while one is in flight). The session is saved by
 // the TUI when the turn ends (doneMsg/stopMsg/errMsg handlers) — mid-turn
 // state isn't worth persisting since a half-executed tool loop can't be
 // resumed anyway (trimForResume drops it).
 func runAgent(send func(any), llm *LLMClient, conv *[]Message, cwd string, ctx context.Context) {
-	for i := 0; i < maxTurns; i++ {
+	for {
 		// Re-read AGENTS.md files each turn so edits mid-session take effect.
 		if ac := loadAgentsContext(cwd); ac != "" {
 			(*conv)[0] = Message{Role: "system", Content: systemPrompt(cwd, ac)}
@@ -1001,7 +980,6 @@ func runAgent(send func(any), llm *LLMClient, conv *[]Message, cwd string, ctx c
 			})
 		}
 	}
-	send(turnLimitMsg{})
 }
 
 // noteInterruption trims any incomplete trailing tool-call sequence from the

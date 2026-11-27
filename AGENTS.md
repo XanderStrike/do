@@ -110,8 +110,7 @@ That's the whole codebase — seven files, ~2,700 LOC. Keep it minimal.
   display width — wide CJK/emoji characters will still overflow expected
   column boundaries.
 - No tests exist yet. If you change logic, consider adding a test.
-- The agent loop caps at `maxTurns` (50) tool-call iterations per turn to
-  prevent runaway loops.
+- The agent loop has no iteration cap; Esc stops a runaway turn.
 - `edit_file` rejects matches that aren't unique. This is intentional; don't
   relax it without reason.
 - Esc stops generation when busy (mid-turn), or quits when idle. Ctrl+C always
